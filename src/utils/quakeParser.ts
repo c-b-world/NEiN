@@ -533,10 +533,11 @@ export function getRecordCoordinates(
 }
 
 export function matchesFilter(record: P2PQuakeRecord, filter: QuakeFilter): boolean {
-  if (filter === 'all') return true;
+  if (filter === 'all') return record.code !== 561;
   if (filter === 'quake') return record.code === 551;
   if (filter === 'eew') return record.code === 554 || record.code === 556;
-  return record.code === 552 || record.code === 561;
+  if (filter === 'userquake') return record.code === 561;
+  return record.code === 552;
 }
 
 export function groupPointsByPrefAndScale(points?: QuakePoint[]): Array<{

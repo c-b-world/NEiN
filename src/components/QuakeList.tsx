@@ -1,6 +1,18 @@
-import { Calendar, Check, ChevronDown, Copy, Loader2, RotateCcw, Search, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  ChevronDown,
+  Copy,
+  Loader2,
+  Radio,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
-import type { P2PQuakeRecord, QuakeFilter } from '../types/quake';
+import { formatP2PAreaLabel } from '../data/p2pAreaCodes';
+import type { P2PQuakeRecord, QuakeFilter, Userquake561 } from '../types/quake';
 import { formatDisplayYmd, formatJapaneseDateHeading } from '../utils/archiveApi';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { type AppLanguage, getMessages } from '../utils/i18n';
@@ -15,6 +27,74 @@ import {
   getScalePresentation,
 } from '../utils/quakeParser';
 import { ArchiveCalendar } from './ArchiveCalendar';
+
+const USERQUAKE_CORNER_COPY: Record<
+  AppLanguage,
+  {
+    sectionLabel: string;
+    cornerTitle: string;
+    cornerSubtitle: string;
+    latestPrefix: string;
+    noReportsYet: string;
+    openCorner: string;
+    viewingCorner: string;
+    activeBannerTitle: string;
+    activeBannerDesc: string;
+    backToOfficial: string;
+  }
+> = {
+  ja: {
+    sectionLabel: '体感報告（公式履歴とは分離）',
+    cornerTitle: '地震感知情報コーナー',
+    cornerSubtitle: 'P2Pユーザー体感報告を専用スペースで確認',
+    latestPrefix: '最新:',
+    noReportsYet: '現在、感知情報はありません',
+    openCorner: '開く',
+    viewingCorner: '表示中',
+    activeBannerTitle: '地震感知情報（体感報告）専用コーナー',
+    activeBannerDesc:
+      '「すべて」の公式履歴および自動マップ画像更新とは分離して表示しています。',
+    backToOfficial: '公式履歴へ戻る',
+  },
+  en: {
+    sectionLabel: 'Felt Reports (Separate from Official All)',
+    cornerTitle: 'Userquake Felt Corner',
+    cornerSubtitle: 'Dedicated section for P2P community felt reports',
+    latestPrefix: 'Latest:',
+    noReportsYet: 'No felt reports received',
+    openCorner: 'Open',
+    viewingCorner: 'Active',
+    activeBannerTitle: 'Userquake (Felt Reports) Corner',
+    activeBannerDesc:
+      'Kept separate from Official "All" history and excluded from automatic map image updates.',
+    backToOfficial: 'Back to Official',
+  },
+  zh: {
+    sectionLabel: '体感报告（与官方“全部”分离）',
+    cornerTitle: '地震体感信息专区',
+    cornerSubtitle: '在专属区域查看 P2P 用户体感报告',
+    latestPrefix: '最新:',
+    noReportsYet: '暂无地震体感信息',
+    openCorner: '进入',
+    viewingCorner: '查看中',
+    activeBannerTitle: '地震体感信息专区',
+    activeBannerDesc: '已与官方“全部”历史及地图自动更新分离显示。',
+    backToOfficial: '返回官方历史',
+  },
+  ko: {
+    sectionLabel: '체감 보고 (공식 "전체"와 분리)',
+    cornerTitle: '지진 체감 정보 코너',
+    cornerSubtitle: 'P2P 사용자 체감 보고 전용 공간',
+    latestPrefix: '최근:',
+    noReportsYet: '수신된 체감 정보가 없습니다',
+    openCorner: '열기',
+    viewingCorner: '표시 중',
+    activeBannerTitle: '지진 체감 정보 전용 코너',
+    activeBannerDesc:
+      '공식 "전체" 이력 및 자동 지도 이미지 갱신과는 분리하여 표시합니다.',
+    backToOfficial: '공식 이력으로',
+  },
+};
 
 interface QuakeListProps {
   lang: AppLanguage;
@@ -41,7 +121,9 @@ interface QuakeListProps {
     quake: number;
     eew: number;
     other: number;
+    userquake: number;
   };
+  latestUserquake?: Userquake561 | null;
   isLoading: boolean;
   canLoadMore: boolean;
   isLoadingMore: boolean;
@@ -144,6 +226,7 @@ export function QuakeList({
   hasActiveFilters,
   onResetFilters,
   counts,
+  latestUserquake = null,
   isLoading,
   canLoadMore,
   isLoadingMore,
@@ -153,6 +236,9 @@ export function QuakeList({
   onExitArchiveMode,
 }: QuakeListProps) {
   const m = getMessages(lang);
+  const uc = USERQUAKE_CORNER_COPY[lang];
+  const isUserquakeCorner = filter === 'userquake';
+  const scopeTotalCount = isUserquakeCorner ? counts.userquake : counts.all;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
 
@@ -222,8 +308,8 @@ export function QuakeList({
               data-testid="quake-count-label"
               className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400"
             >
-              {records.length !== totalCount
-                ? `${records.length} / ${totalCount}`
+              {records.length !== scopeTotalCount
+                ? `${records.length} / ${scopeTotalCount}`
                 : `${records.length} ${m.list.itemsShownSuffix}`}
             </span>
             <button
@@ -427,7 +513,89 @@ export function QuakeList({
             );
           })}
         </div>
+
+        {/* Dedicated Userquake (地震感知情報) Corner — visually separated from official 'すべて' */}
+        <div
+          data-testid="userquake-corner"
+          className="border-t border-dashed border-[var(--nein-border)] pt-2.5"
+        >
+          <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
+            <span>{uc.sectionLabel}</span>
+          </div>
+          <button
+            type="button"
+            data-testid="userquake-corner-btn"
+            aria-pressed={isUserquakeCorner}
+            onClick={() => onFilterChange(isUserquakeCorner ? 'all' : 'userquake')}
+            className={`flex w-full items-center justify-between gap-2.5 rounded-md border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--nein-accent)] ${
+              isUserquakeCorner
+                ? 'border-[var(--nein-accent-border)] bg-[var(--nein-accent-soft)] text-[var(--nein-accent-text)]'
+                : 'border-[var(--nein-border)] bg-[var(--nein-sub)] text-slate-800 hover:border-[var(--nein-accent-border)] dark:text-slate-200'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
+                  isUserquakeCorner
+                    ? 'border-[var(--nein-accent-border)] bg-[var(--nein-surface)] text-[var(--nein-accent-text)]'
+                    : 'border-[var(--nein-border)] bg-[var(--nein-surface)] text-teal-600 dark:text-teal-400'
+                }`}
+              >
+                <Radio className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-xs font-bold">{uc.cornerTitle}</span>
+                  <span
+                    data-testid="userquake-corner-count"
+                    className="rounded border border-[var(--nein-border)] bg-[var(--nein-surface)] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-700 dark:text-slate-200"
+                  >
+                    {counts.userquake}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] opacity-80">
+                  {latestUserquake
+                    ? `${uc.latestPrefix} ${formatP2PAreaLabel(latestUserquake.area, lang)} · ${formatShortTime(latestUserquake.time)}`
+                    : uc.noReportsYet}
+                </p>
+              </div>
+            </div>
+
+            <span
+              className={`shrink-0 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                isUserquakeCorner
+                  ? 'bg-[var(--nein-accent)] text-[var(--nein-accent-contrast)]'
+                  : 'border border-[var(--nein-border)] bg-[var(--nein-surface)] text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {isUserquakeCorner ? uc.viewingCorner : uc.openCorner}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {isUserquakeCorner && (
+        <div
+          data-testid="userquake-corner-active-banner"
+          className="flex items-center justify-between gap-2 border-b border-[var(--nein-accent-border)] bg-[var(--nein-accent-soft)] px-4 py-2.5 text-xs"
+        >
+          <div className="min-w-0">
+            <p className="font-bold text-[var(--nein-accent-text)]">{uc.activeBannerTitle}</p>
+            <p className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+              {uc.activeBannerDesc}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="userquake-back-official-btn"
+            onClick={() => onFilterChange('all')}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--nein-accent-border)] bg-[var(--nein-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--nein-accent-text)] hover:opacity-85 whitespace-nowrap cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{uc.backToOfficial}</span>
+          </button>
+        </div>
+      )}
 
       <div className="max-h-[620px] overflow-y-auto divide-y divide-[var(--nein-border-subtle)]">
         {isLoading ? (

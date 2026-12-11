@@ -150,7 +150,11 @@ test('mergeQuakeRecords deduplicates by id, preserves test records, and caps at 
   assert.equal(merged.length, 30);
   assert.equal(merged[0].id, testRecord.id);
   assert.equal(matchesFilter(testRecord, 'eew'), true);
-  assert.equal(matchesFilter(liveRecords[0], 'other'), true);
+  assert.equal(matchesFilter(testRecord, 'all'), true);
+  // 561 userquake (地震感知情報) is separated out of 'all' and 'other' into dedicated 'userquake' corner
+  assert.equal(matchesFilter(liveRecords[0], 'all'), false);
+  assert.equal(matchesFilter(liveRecords[0], 'other'), false);
+  assert.equal(matchesFilter(liveRecords[0], 'userquake'), true);
 });
 
 test('resolveRecordId and mergeQuakeRecords assign unique non-empty IDs when id is missing', () => {

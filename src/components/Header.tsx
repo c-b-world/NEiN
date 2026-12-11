@@ -10,6 +10,7 @@ import {
   CloudSun,
   Cpu,
   History,
+  Image as ImageIcon,
   LayoutDashboard,
   Leaf,
   type LucideIcon,
@@ -42,6 +43,7 @@ export type AppViewMode =
   | 'marine'
   | 'environment'
   | 'map'
+  | 'map_generator'
   | 'life_calc'
   | 'life_timer'
   | 'life_convert'
@@ -94,6 +96,17 @@ export const NAV_GROUPS: NavGroupDef[] = [
         testId: 'quack-submenu-tsunami',
         icon: Waves,
         labels: { ja: '津波', en: 'Tsunami', zh: '海啸', ko: '지진해일' },
+      },
+      {
+        view: 'map_generator',
+        testId: 'quake-submenu-map-generator',
+        icon: ImageIcon,
+        labels: {
+          ja: '震度マップ生成・設定',
+          en: 'Map Generator & Settings',
+          zh: '震度地图生成与设置',
+          ko: '진도 지도 생성·설정',
+        },
       },
     ],
   },

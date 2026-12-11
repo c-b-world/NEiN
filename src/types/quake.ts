@@ -112,7 +112,7 @@ export type P2PQuakeRecord =
   | EEW556
   | Userquake561;
 
-export type QuakeFilter = 'all' | 'quake' | 'eew' | 'other';
+export type QuakeFilter = 'all' | 'quake' | 'eew' | 'other' | 'userquake';
 
 export type TestEEWPreset = 'kanto_alert' | 'nankai_alert' | 'eew_detection' | 'eew_cancelled';
 

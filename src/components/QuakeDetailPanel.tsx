@@ -1,11 +1,16 @@
 import { Backpack, Check, Copy, FileDown, Loader2, ShieldAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatP2PAreaLabel } from '../data/p2pAreaCodes';
-import type { P2PQuakeRecord } from '../types/quake';
+import type { EEW556, JMAQuake551, P2PQuakeRecord } from '../types/quake';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { buildEarthquakePreparednessAdvice } from '../utils/earthquakeAdvice';
 import { type AppLanguage, getMessages } from '../utils/i18n';
 import { exportQuakePdfReport } from '../utils/pdfReport';
+import {
+  DEFAULT_MAP_GENERATOR_SETTINGS,
+  type MapGenerationMode,
+  type MapGeneratorSettings,
+} from '../utils/quakeMapGenerator';
 import {
   formatDepth,
   formatMagnitude,
@@ -23,6 +28,7 @@ import {
 import type { ColorThemeId, ThemeMode } from '../utils/themeSettings';
 import { EpicenterD3Map } from './EpicenterD3Map';
 import { ScaleDistributionChart } from './ScaleDistributionChart';
+import { QuakeMapQuickActions } from './map/QuakeMapQuickActions';
 
 interface QuakeDetailPanelProps {
   lang: AppLanguage;
@@ -31,6 +37,8 @@ interface QuakeDetailPanelProps {
   onSelectRecord: (id: string) => void;
   themeMode: ThemeMode;
   colorTheme: ColorThemeId;
+  mapGenSettings?: MapGeneratorSettings;
+  onOpenMapGenerator?: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
 }
 
 export function QuakeDetailPanel({
@@ -40,6 +48,8 @@ export function QuakeDetailPanel({
   onSelectRecord,
   themeMode,
   colorTheme,
+  mapGenSettings = DEFAULT_MAP_GENERATOR_SETTINGS,
+  onOpenMapGenerator,
 }: QuakeDetailPanelProps) {
   const m = getMessages(lang);
   const [copied, setCopied] = useState(false);
@@ -320,6 +330,17 @@ export function QuakeDetailPanel({
           </div>
         </div>
       </div>
+
+      {/* Section 08: Shareable Seismic / EEW Map Image Generator Bar */}
+      {(selectedRecord.code === 551 || selectedRecord.code === 556) && onOpenMapGenerator && (
+        <QuakeMapQuickActions
+          lang={lang}
+          record={selectedRecord}
+          records={records}
+          settings={mapGenSettings}
+          onOpenGenerator={onOpenMapGenerator}
+        />
+      )}
 
       {/* Scale-Based Evacuation Mindset & Emergency Stockpile Advice Chips */}
       <section

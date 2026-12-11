@@ -10,11 +10,16 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { EEW556, EEWDetection554 } from '../types/quake';
+import type { EEW556, EEWDetection554, JMAQuake551, P2PQuakeRecord } from '../types/quake';
 import { copyTextToClipboard } from '../utils/clipboard';
 import type { LocalEewImpactAnalysis } from '../utils/eewSpeech';
 import { localizeJapanesePlaceName } from '../utils/eewSpeechLocale';
 import { type AppLanguage, LANGUAGE_OPTIONS, getMessages } from '../utils/i18n';
+import {
+  DEFAULT_MAP_GENERATOR_SETTINGS,
+  type MapGenerationMode,
+  type MapGeneratorSettings,
+} from '../utils/quakeMapGenerator';
 import {
   formatDepth,
   formatMagnitude,
@@ -24,11 +29,15 @@ import {
   getEEWMaxScale,
   getScalePresentation,
 } from '../utils/quakeParser';
+import { QuakeMapQuickActions } from './map/QuakeMapQuickActions';
 
 interface EEWWarningModalProps {
   lang: AppLanguage;
   speechLang?: AppLanguage;
   alert: EEW556 | EEWDetection554 | null;
+  records?: P2PQuakeRecord[];
+  mapGenSettings?: MapGeneratorSettings;
+  onOpenMapGenerator?: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
   onDismiss: () => void;
   localImpact?: LocalEewImpactAnalysis | null;
   isSpeaking?: boolean;
@@ -115,6 +124,9 @@ export function EEWWarningModal({
   lang,
   speechLang,
   alert,
+  records = [],
+  mapGenSettings = DEFAULT_MAP_GENERATOR_SETTINGS,
+  onOpenMapGenerator,
   onDismiss,
   localImpact = null,
   isSpeaking = false,
@@ -457,6 +469,18 @@ export function EEWWarningModal({
                 </p>
               )}
             </div>
+          )}
+
+          {/* Section 08: EEW Warning Map Image Generation & PNG Copy Bar */}
+          {alert.code === 556 && onOpenMapGenerator && (
+            <QuakeMapQuickActions
+              compact
+              lang={lang}
+              record={alert}
+              records={records}
+              settings={mapGenSettings}
+              onOpenGenerator={onOpenMapGenerator}
+            />
           )}
         </div>
 

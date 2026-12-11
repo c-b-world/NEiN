@@ -5,6 +5,7 @@ import type {
   P2PQuakeRecord,
   QuakeFilter,
   TestEEWPreset,
+  Userquake561,
 } from '../types/quake';
 import {
   FALLBACK_SAMPLE_RECORDS,
@@ -98,7 +99,9 @@ export interface UseQuakeFeedResult {
     quake: number;
     eew: number;
     other: number;
+    userquake: number;
   };
+  latestUserquake: Userquake561 | null;
 }
 
 async function fetchHistoryPage(limit: number, offset: number): Promise<P2PQuakeRecord[]> {
@@ -333,8 +336,10 @@ export function useQuakeFeed(): UseQuakeFeedResult {
         if (!archiveDateRef.current) {
           setSelectedId((prevSelected) => {
             if (prevSelected) return prevSelected;
-            const firstQuake = fetchedItems.find((r) => r.code === 551);
-            return firstQuake?.id ?? fetchedItems[0]?.id ?? null;
+            const firstOfficial =
+              fetchedItems.find((r) => r.code === 551) ??
+              fetchedItems.find((r) => r.code !== 561);
+            return firstOfficial?.id ?? fetchedItems[0]?.id ?? null;
           });
         }
 
@@ -688,18 +693,27 @@ export function useQuakeFeed(): UseQuakeFeedResult {
     let quake = 0;
     let eew = 0;
     let other = 0;
+    let userquake = 0;
     for (const r of activeRecords) {
       if (r.code === 551) quake++;
       else if (r.code === 554 || r.code === 556) eew++;
+      else if (r.code === 561) userquake++;
       else other++;
     }
     return {
-      all: activeRecords.length,
+      // 「すべて」は公式情報（地震・緊急地震速報・津波）のみを集計し、感知情報(561)は専用コーナーへ分離
+      all: quake + eew + other,
       quake,
       eew,
       other,
+      userquake,
     };
   }, [activeRecords]);
+
+  const latestUserquake = useMemo(
+    () => activeRecords.find((r) => r.code === 561) ?? null,
+    [activeRecords],
+  );
 
   const hasActiveFilters = useMemo(() => {
     return Boolean(
@@ -728,10 +742,13 @@ export function useQuakeFeed(): UseQuakeFeedResult {
     if (!activeRecords.length) return null;
     const inFiltered = filteredRecords.find((r) => r.id === selectedId);
     if (inFiltered) return inFiltered;
-    if (hasActiveFilters) {
-      return filteredRecords[0] ?? null;
+    if (filteredRecords.length > 0) {
+      return filteredRecords[0];
     }
-    return activeRecords.find((r) => r.id === selectedId) ?? activeRecords[0];
+    if (hasActiveFilters) {
+      return null;
+    }
+    return activeRecords.find((r) => r.code !== 561) ?? activeRecords[0];
   }, [activeRecords, filteredRecords, hasActiveFilters, selectedId]);
 
   const hasTestRecords = useMemo(() => records.some((r) => r.isTest), [records]);
@@ -786,5 +803,6 @@ export function useQuakeFeed(): UseQuakeFeedResult {
     selectArchiveDate: fetchArchiveDate,
     exitArchiveMode,
     counts,
+    latestUserquake,
   };
 }
