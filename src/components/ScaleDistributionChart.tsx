@@ -10,6 +10,10 @@ import {
   YAxis,
 } from 'recharts';
 import type { P2PQuakeRecord } from '../types/quake';
+import {
+  type ColorVisionMode,
+  getAccessibleScaleStyle,
+} from '../utils/colorVision';
 import { type AppLanguage, getMessages } from '../utils/i18n';
 import {
   type ScaleDistributionBin,
@@ -21,6 +25,7 @@ interface ScaleDistributionChartProps {
   lang: AppLanguage;
   record: P2PQuakeRecord;
   themeMode: ThemeMode;
+  colorVisionMode?: ColorVisionMode;
 }
 
 interface CustomTooltipProps {
@@ -61,7 +66,7 @@ function DistributionTooltip({
 }
 
 function renderScaleBar(props: BarShapeProps) {
-  const bin = props.payload as ScaleDistributionBin | undefined;
+  const bin = props.payload as (ScaleDistributionBin & { borderColor?: string }) | undefined;
   const count = bin?.count ?? 0;
   if (count <= 0 || props.height <= 0 || props.width <= 0) {
     return <g />;
@@ -75,7 +80,9 @@ function renderScaleBar(props: BarShapeProps) {
       height={props.height}
       radius={[4, 4, 0, 0]}
       fill={bin?.color ?? '#38BDF8'}
-      fillOpacity={props.isActive ? 1 : 0.9}
+      stroke={bin?.borderColor ?? 'transparent'}
+      strokeWidth={1.25}
+      fillOpacity={props.isActive ? 1 : 0.94}
     />
   );
 }
@@ -84,12 +91,19 @@ export function ScaleDistributionChart({
   lang,
   record,
   themeMode,
+  colorVisionMode = 'standard',
 }: ScaleDistributionChartProps) {
   const m = getMessages(lang);
-  const { bins, totalCount, unitLabel, title } = buildScaleDistribution(record, lang);
+  const { bins: rawBins, totalCount, unitLabel, title } = buildScaleDistribution(record, lang);
+  const bins = rawBins.map((b) => {
+    const accessible = getAccessibleScaleStyle(b.scale, colorVisionMode);
+    return accessible
+      ? { ...b, color: accessible.fill, borderColor: accessible.border }
+      : b;
+  });
   const isDark = themeMode === 'dark';
   const gridStroke = isDark ? '#1E293B' : '#E2E8F0';
-  const axisTickFill = isDark ? '#94A3B8' : '#475569';
+  const axisTickFill = isDark ? '#CBD5E1' : '#334155';
   const axisStroke = isDark ? '#64748B' : '#94A3B8';
 
   return (
@@ -114,7 +128,7 @@ export function ScaleDistributionChart({
         <div className="mt-4 h-[210px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
             <BarChart
-              key={`${record.id}-${lang}`}
+              key={`${record.id}-${lang}-${colorVisionMode}`}
               data={bins}
               margin={{ top: 10, right: 12, left: -16, bottom: 0 }}
             >

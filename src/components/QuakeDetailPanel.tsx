@@ -1,9 +1,18 @@
-import { Backpack, Check, Copy, FileDown, Loader2, ShieldAlert } from 'lucide-react';
+import { Backpack, BookOpen, Check, Copy, FileDown, Loader2, ShieldAlert, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatP2PAreaLabel } from '../data/p2pAreaCodes';
 import type { EEW556, JMAQuake551, P2PQuakeRecord } from '../types/quake';
+import type { AccessibilityAssistSettings } from '../utils/accessibilitySettings';
 import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getAccessibleScaleStyle,
+  getPatternCssClass,
+} from '../utils/colorVision';
 import { buildEarthquakePreparednessAdvice } from '../utils/earthquakeAdvice';
+import { buildEasyJapaneseForEEW, buildEasyJapaneseForQuake } from '../utils/easyJapanese';
 import { type AppLanguage, getMessages } from '../utils/i18n';
 import { exportQuakePdfReport } from '../utils/pdfReport';
 import {
@@ -28,6 +37,7 @@ import {
 import type { ColorThemeId, ThemeMode } from '../utils/themeSettings';
 import { EpicenterD3Map } from './EpicenterD3Map';
 import { ScaleDistributionChart } from './ScaleDistributionChart';
+import { AssistText } from './assist/AssistText';
 import { QuakeMapQuickActions } from './map/QuakeMapQuickActions';
 
 interface QuakeDetailPanelProps {
@@ -37,8 +47,12 @@ interface QuakeDetailPanelProps {
   onSelectRecord: (id: string) => void;
   themeMode: ThemeMode;
   colorTheme: ColorThemeId;
+  colorVisionMode?: ColorVisionMode;
   mapGenSettings?: MapGeneratorSettings;
   onOpenMapGenerator?: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
+  a11ySettings?: AccessibilityAssistSettings;
+  onOpenGlossaryTerm?: (termId: string) => void;
+  onSpeakText?: (text: string) => void;
 }
 
 export function QuakeDetailPanel({
@@ -48,12 +62,24 @@ export function QuakeDetailPanel({
   onSelectRecord,
   themeMode,
   colorTheme,
+  colorVisionMode = 'standard',
   mapGenSettings = DEFAULT_MAP_GENERATOR_SETTINGS,
   onOpenMapGenerator,
+  a11ySettings,
+  onOpenGlossaryTerm,
+  onSpeakText,
 }: QuakeDetailPanelProps) {
   const m = getMessages(lang);
   const [copied, setCopied] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'exporting' | 'done' | 'error'>('idle');
+  const [showOfficialRawInEasy, setShowOfficialRawInEasy] = useState(false);
+
+  const easyResult = useMemo(() => {
+    if (!selectedRecord) return null;
+    if (selectedRecord.code === 551) return buildEasyJapaneseForQuake(selectedRecord);
+    if (selectedRecord.code === 556) return buildEasyJapaneseForEEW(selectedRecord);
+    return null;
+  }, [selectedRecord]);
 
   const formattedCopyText = useMemo(() => {
     if (!selectedRecord) return '';
@@ -228,11 +254,95 @@ export function QuakeDetailPanel({
             </div>
 
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50 sm:text-3xl">
-              {title}
+              {a11ySettings && (a11ySettings.furiganaMode !== 'off' || a11ySettings.glossaryEnabled) ? (
+                <AssistText
+                  text={title}
+                  furiganaMode={a11ySettings.furiganaMode}
+                  glossaryEnabled={a11ySettings.glossaryEnabled}
+                  onSelectGlossaryTerm={onOpenGlossaryTerm}
+                />
+              ) : (
+                title
+              )}
             </h1>
+
+            {/* Easy Japanese Simplified Aid Card (Section 8 & 9 & 10) */}
+            {a11ySettings?.easyJapanese && easyResult && (
+              <div
+                data-testid="quake-easy-japanese-box"
+                className="mt-3 rounded-xl border-2 border-[var(--nein-accent)] bg-[var(--nein-accent-soft)] p-3.5 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-[var(--nein-accent-text)]">
+                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    {lang === 'ja' ? 'やさしい日本語（補助表示）' : 'Easy Japanese Aid'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="toggle-easy-raw-btn"
+                    onClick={() => setShowOfficialRawInEasy((v) => !v)}
+                    className="px-2.5 py-0.5 rounded border border-[var(--nein-border)] bg-[var(--nein-surface)] text-[11px] font-bold text-slate-800 dark:text-slate-100"
+                  >
+                    {showOfficialRawInEasy
+                      ? lang === 'ja'
+                        ? 'やさしい日本語に戻す'
+                        : 'Show Easy Japanese'
+                      : lang === 'ja'
+                      ? '公式原文を表示'
+                      : 'Show Official Raw'}
+                  </button>
+                </div>
+
+                {showOfficialRawInEasy ? (
+                  <p className="text-xs font-mono text-slate-900 dark:text-slate-100 leading-relaxed">
+                    {easyResult.original}
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-sm font-semibold text-slate-950 dark:text-slate-50 leading-relaxed">
+                      <AssistText
+                        text={easyResult.simplified}
+                        furiganaMode={a11ySettings.furiganaMode}
+                        glossaryEnabled={a11ySettings.glossaryEnabled}
+                        onSelectGlossaryTerm={onOpenGlossaryTerm}
+                      />
+                    </p>
+                    <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                      <AssistText
+                        text={easyResult.actionNote}
+                        furiganaMode={a11ySettings.furiganaMode}
+                        glossaryEnabled={a11ySettings.glossaryEnabled}
+                        onSelectGlossaryTerm={onOpenGlossaryTerm}
+                      />
+                    </p>
+                  </>
+                )}
+
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {easyResult.notice[lang]}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onSpeakText && (
+              <button
+                type="button"
+                data-testid="speak-selected-quake-btn"
+                onClick={() =>
+                  onSpeakText(
+                    a11ySettings?.easyJapanese && easyResult
+                      ? `${easyResult.simplified} ${easyResult.actionNote}`
+                      : `${title}。${scaleDisplay}。${magnitudeDisplay}。${depthDisplay}。`,
+                  )
+                }
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-[var(--nein-border)] bg-[var(--nein-sub)] px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:border-[var(--nein-accent)] dark:bg-slate-800/90 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Volume2 className="h-4 w-4 text-[var(--nein-accent-text)]" aria-hidden="true" />
+                <span>{lang === 'ja' ? '読み上げ' : 'Read Aloud'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleDownloadPdf()}
@@ -338,6 +448,7 @@ export function QuakeDetailPanel({
           record={selectedRecord}
           records={records}
           settings={mapGenSettings}
+          colorVisionMode={colorVisionMode}
           onOpenGenerator={onOpenMapGenerator}
         />
       )}
@@ -357,12 +468,32 @@ export function QuakeDetailPanel({
               {advice.summary}
             </p>
           </div>
-          <span
-            data-testid="advice-tier-badge"
-            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${tierBadgeClass}`}
-          >
-            {advice.tierLabel}
-          </span>
+          {(() => {
+            const alertTier =
+              advice.tier === 'critical'
+                ? 'eew_warning'
+                : advice.tier === 'strong'
+                ? 'advisory'
+                : 'info';
+            const aStyle = getAccessibleAlertStyle(alertTier, colorVisionMode);
+            const useCustom = colorVisionMode !== 'standard';
+            return (
+              <span
+                data-testid="advice-tier-badge"
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold ${
+                  useCustom ? getPatternCssClass(aStyle.pattern) : tierBadgeClass
+                }`}
+                style={
+                  useCustom
+                    ? { backgroundColor: aStyle.bg, color: aStyle.fg, borderColor: aStyle.border }
+                    : undefined
+                }
+              >
+                <span aria-hidden="true">{aStyle.symbol}</span>
+                <span>{advice.tierLabel}</span>
+              </span>
+            );
+          })()}
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -460,7 +591,12 @@ export function QuakeDetailPanel({
       </div>
 
       {/* Seismic Intensity Distribution Bar Chart (Recharts) */}
-      <ScaleDistributionChart lang={lang} record={selectedRecord} themeMode={themeMode} />
+      <ScaleDistributionChart
+        lang={lang}
+        record={selectedRecord}
+        themeMode={themeMode}
+        colorVisionMode={colorVisionMode}
+      />
 
       {/* Observation Points / EEW Areas / Tsunami Areas */}
       {selectedRecord.code === 551 && groupedPoints.length > 0 && (
@@ -471,15 +607,31 @@ export function QuakeDetailPanel({
           <div className="mt-4 divide-y divide-[var(--nein-border-subtle)]">
             {groupedPoints.map((group) => {
               const pres = getScalePresentation(group.scale, lang);
+              const cvPalette = getAccessibleMapPalette(colorVisionMode);
+              const cvStyle = getAccessibleScaleStyle(group.scale, colorVisionMode);
+              const patCls =
+                cvPalette.useIntensityPatterns && cvStyle
+                  ? getPatternCssClass(cvStyle.pattern)
+                  : '';
               return (
                 <div
                   key={group.scale}
                   className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start"
                 >
                   <div
-                    className={`inline-flex min-w-20 shrink-0 items-center justify-center rounded border px-2 py-1 font-mono text-xs font-bold tabular-nums ${pres.bgClass} ${pres.borderClass} ${pres.textClass}`}
+                    className={`inline-flex min-w-24 shrink-0 items-center justify-center gap-1 rounded border px-2 py-1 font-mono text-xs font-bold tabular-nums ${patCls}`}
+                    style={
+                      cvStyle
+                        ? {
+                            backgroundColor: cvStyle.fill,
+                            color: cvStyle.text,
+                            borderColor: cvStyle.border,
+                          }
+                        : undefined
+                    }
                   >
-                    {pres.label}
+                    {cvStyle && <span aria-hidden="true" className="text-[10px]">{cvStyle.tierSymbol}</span>}
+                    <span>{pres.label}</span>
                   </div>
                   <div className="flex-1 space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                     {group.prefectures.map((p) => (

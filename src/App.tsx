@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { AlertCircle, ChevronDown, LayoutDashboard, Settings } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, ChevronDown, LayoutDashboard, Settings, ShieldAlert } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityOnboardingModal } from './components/AccessibilityOnboardingModal';
 import { BackgroundMotionLayer } from './components/BackgroundMotionLayer';
 import { BgmPlayerEngine } from './components/BgmPlayerEngine';
 import { EEWWarningModal } from './components/EEWWarningModal';
@@ -20,8 +21,15 @@ import { QuakeDetailPanel } from './components/QuakeDetailPanel';
 import { QuakeList } from './components/QuakeList';
 import { StartupSplashScreen } from './components/StartupSplashScreen';
 import { SystemSettingsPanel } from './components/SystemSettingsPanel';
-import { TestDispatchModal } from './components/TestDispatchModal';
+import { TestDispatchModal, type VerificationTestId } from './components/TestDispatchModal';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { DisasterGlossaryDrawer } from './components/assist/DisasterGlossaryDrawer';
+import {
+  type ActiveEmergencyItem,
+  EmergencyFocusOverlay,
+} from './components/assist/EmergencyFocusOverlay';
+import { LiveSubtitleBar } from './components/assist/LiveSubtitleBar';
+import { OfflineWarningBanner } from './components/assist/OfflineWarningBanner';
 import { ComprehensiveDashboard } from './components/dashboard/ComprehensiveDashboard';
 import { NationalDisasterMap } from './components/map/NationalDisasterMap';
 import { NeinMapGeneratorView } from './components/map/NeinMapGeneratorView';
@@ -56,10 +64,19 @@ import {
 } from './utils/i18n';
 import { getExtendedMessages } from './utils/i18nExtended';
 import {
+  type ColorVisionMode,
+  applyColorVisionToDocument,
+  hasCompletedA11yOnboarding,
+  loadColorVisionMode,
+  markA11yOnboardingCompleted,
+  saveColorVisionMode,
+} from './utils/colorVision';
+import {
   type BackgroundMotionId,
   type ColorThemeId,
   DEFAULT_THEME_SETTINGS,
   type ThemeSettings,
+  type UiStyleId,
   applyThemeToDocument,
   loadThemeSettings,
   resolveEffectiveBackgroundMotion,
@@ -90,6 +107,24 @@ import {
   createRegionFromOffice,
   findNearestWeatherOffice,
 } from './utils/regionWatchlist';
+import {
+  type AccessibilityAssistSettings,
+  type AccessibilityPresetId,
+  type BackupValidationResult,
+  applyAccessibilityToDocument,
+  computePresetApplication,
+  loadAccessibilitySettings,
+  saveAccessibilitySettings,
+} from './utils/accessibilitySettings';
+import { playEEWAlertChime } from './utils/alertSound';
+import { buildEasyJapaneseForEEW, buildEasyJapaneseForTsunami } from './utils/easyJapanese';
+import { recordAndDispatchNotification } from './utils/notificationCenter';
+import {
+  IDLE_SUBTITLE_STATE,
+  type SpeechCategory,
+  type SubtitleState,
+  disasterSpeechQueue,
+} from './utils/speechQueue';
 
 export default function App() {
   const {
@@ -149,6 +184,11 @@ export default function App() {
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [showStartupSplash, setShowStartupSplash] = useState(true);
   const [themeSettings, setThemeSettings] = useState<ThemeSettings>(() => loadThemeSettings());
+  const [colorVisionMode, setColorVisionMode] = useState<ColorVisionMode>(() =>
+    loadColorVisionMode(),
+  );
+  const [showA11yOnboarding, setShowA11yOnboarding] = useState(false);
+  const hasTriggeredInitialA11yPromptRef = useRef(false);
   const [bgmSettings, setBgmSettings] = useState<BgmSettings>(() => loadBgmSettings());
   const [eewSpeechSettings, setEewSpeechSettings] = useState<EewSpeechSettings>(() =>
     loadEewSpeechSettings(),
@@ -158,6 +198,23 @@ export default function App() {
   const [lastSpokenScript, setLastSpokenScript] = useState<string | null>(null);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [lang, setLang] = useState<AppLanguage>(() => loadLanguage());
+  const [a11ySettings, setA11ySettings] = useState<AccessibilityAssistSettings>(() =>
+    loadAccessibilitySettings(),
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [testOfflinePreview, setTestOfflinePreview] = useState(false);
+  const [testFocusEmergencies, setTestFocusEmergencies] = useState<ActiveEmergencyItem[]>([]);
+  const [emergencyFocusMinimized, setEmergencyFocusMinimized] = useState(false);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [selectedGlossaryTermId, setSelectedGlossaryTermId] = useState<string | null>(null);
+  const [subtitleState, setSubtitleState] = useState<SubtitleState>(IDLE_SUBTITLE_STATE);
+  const [isQueueSpeaking, setIsQueueSpeaking] = useState(false);
+  const [measuredFps, setMeasuredFps] = useState<number | null>(null);
+  const [autoLightweightLevel, setAutoLightweightLevel] = useState<0 | 1 | 2>(0);
+  const [srLiveMessage, setSrLiveMessage] = useState('');
+  const lastSrAnnounceAtRef = useRef(0);
   const detailContainerRef = useRef<HTMLDivElement | null>(null);
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
 
@@ -175,6 +232,7 @@ export default function App() {
     records,
     settings: mapGenSettings,
     lang,
+    colorVisionMode,
   });
 
   const handleOpenMapGenerator = (
@@ -202,10 +260,242 @@ export default function App() {
       })
     : null;
 
+  const announceToScreenReader = (msg: string) => {
+    if (!a11ySettings.screenReaderAnnouncements) return;
+    const now = Date.now();
+    if (now - lastSrAnnounceAtRef.current < 1500) return;
+    lastSrAnnounceAtRef.current = now;
+    setSrLiveMessage(msg);
+  };
+
+  const enqueueAssistSpeech = (
+    text: string,
+    category: SpeechCategory = 'manual',
+    isTest = false,
+  ) => {
+    disasterSpeechQueue.enqueue({
+      id: `${category}-${Date.now()}`,
+      category,
+      text,
+      lang: effectiveSpeechLang,
+      rate: eewSpeechSettings.rate,
+      pitch: eewSpeechSettings.pitch,
+      volume: eewSpeechSettings.volume,
+      voiceURI: eewSpeechSettings.preferredVoiceName,
+      repeatCount: a11ySettings.speechRepeatCount,
+      isTest,
+    });
+  };
+
+  // Build concurrent active emergencies (real EEW + real Tsunami Warning/Major + isolated test simulations)
+  const realEmergencies = useMemo<ActiveEmergencyItem[]>(() => {
+    const items: ActiveEmergencyItem[] = [];
+    if (activeEEW && !activeEEW.isTest) {
+      const isCancelled = activeEEW.code === 556 && activeEEW.cancelled;
+      const easy = activeEEW.code === 556 ? buildEasyJapaneseForEEW(activeEEW) : null;
+      items.push({
+        id: `real-eew-${activeEEW.id}`,
+        kind: 'eew',
+        title:
+          activeEEW.code === 556
+            ? isCancelled
+              ? '緊急地震速報（取消）'
+              : `緊急地震速報（警報）震源：${activeEEW.earthquake?.hypocenter.name ?? '調査中'}`
+            : '緊急地震速報（発表検出）',
+        easyTitle: easy?.simplified,
+        regions:
+          activeEEW.code === 556
+            ? Array.from(new Set((activeEEW.areas ?? []).map((a) => a.pref || a.name)))
+            : [],
+        actionGuidance:
+          easy?.actionNote ??
+          '強い揺れに警戒し、今すぐ頭を守って安全な場所へ身を寄せてください。',
+        issuedAt: activeEEW.time,
+        isTest: false,
+        isCancelled,
+      });
+    }
+    for (const ts of hub.jmaTsunamis) {
+      if (ts.highestSeverity === 'major_warning' || ts.highestSeverity === 'warning') {
+        const easyTs = buildEasyJapaneseForTsunami(ts);
+        items.push({
+          id: `real-tsunami-${ts.id}`,
+          kind: ts.highestSeverity === 'major_warning' ? 'tsunami_major' : 'tsunami_warning',
+          title: ts.title,
+          easyTitle: easyTs.simplified,
+          regions: ts.areas.map((a) => `${a.areaName}${a.maxHeight ? `(${a.maxHeight})` : ''}`),
+          actionGuidance: easyTs.actionNote,
+          issuedAt: ts.reportDatetime,
+          isTest: false,
+        });
+      }
+    }
+    return items;
+  }, [activeEEW, hub.jmaTsunamis]);
+
+  // Real emergencies immediately supersede any isolated test simulations (Section 22)
+  useEffect(() => {
+    if (realEmergencies.length > 0 && (testFocusEmergencies.length > 0 || testOfflinePreview)) {
+      setTestFocusEmergencies([]);
+      setTestOfflinePreview(false);
+    }
+  }, [realEmergencies.length, testFocusEmergencies.length, testOfflinePreview]);
+
+  const activeEmergencies = useMemo(
+    () => (realEmergencies.length > 0 ? realEmergencies : testFocusEmergencies),
+    [realEmergencies, testFocusEmergencies],
+  );
+
+  const emergencySignature = activeEmergencies.map((e) => e.id).join('|');
+  useEffect(() => {
+    if (emergencySignature) {
+      setEmergencyFocusMinimized(false);
+    }
+  }, [emergencySignature]);
+
+  const emergencyFocusActive =
+    a11ySettings.emergencyFocusAutoEnabled &&
+    activeEmergencies.length > 0 &&
+    !emergencyFocusMinimized;
+
+  const effectiveSafeMode = a11ySettings.safeModeEnabled;
+
+  // Persist & apply Accessibility & Assist System CSS/DOM variables without restarting feeds
+  useEffect(() => {
+    saveAccessibilitySettings(a11ySettings);
+    applyAccessibilityToDocument(a11ySettings, {
+      safeMode: effectiveSafeMode,
+      emergencyFocusActive,
+      autoLightweightLevel: a11ySettings.autoLightweightEnabled ? autoLightweightLevel : 0,
+    });
+  }, [a11ySettings, effectiveSafeMode, emergencyFocusActive, autoLightweightLevel]);
+
+  // Subscribe to priority speech queue subtitles & speaking state
+  useEffect(() => {
+    const unsubSub = disasterSpeechQueue.subscribeSubtitle(setSubtitleState);
+    const unsubSpk = disasterSpeechQueue.subscribeSpeaking(setIsQueueSpeaking);
+    return () => {
+      unsubSub();
+      unsubSpk();
+    };
+  }, []);
+
+  // Online / Offline event listeners with automatic reconnect refresh (Section 19)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => {
+      setIsOnline(true);
+      announceToScreenReader(lang === 'ja' ? 'オンラインに復帰しました。最新情報を再取得します。' : 'Back online. Refreshing feeds.');
+      void refreshNow();
+      void hub.refreshEverything();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      announceToScreenReader(lang === 'ja' ? 'オフラインになりました。新しい緊急情報を受信できません。' : 'You are offline.');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [lang]);
+
+  // Real FPS monitor with hysteresis cooldown for Auto-Lightweight (Section 20)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    let rafId = 0;
+    let frames = 0;
+    let windowStart = performance.now();
+    let lastLevelChange = 0;
+
+    const tick = (now: number) => {
+      frames += 1;
+      const elapsed = now - windowStart;
+      if (elapsed >= 2000) {
+        const fps = Math.round((frames * 1000) / elapsed);
+        setMeasuredFps(fps);
+        if (a11ySettings.autoLightweightEnabled && now - lastLevelChange >= 8000) {
+          setAutoLightweightLevel((prev) => {
+            let next: 0 | 1 | 2 = prev;
+            if (fps < 22) next = 2;
+            else if (fps < 36) next = prev === 2 ? 2 : 1;
+            else if (fps >= 48 && prev > 0) next = (prev - 1) as 0 | 1;
+            if (next !== prev) lastLevelChange = now;
+            return next;
+          });
+        } else if (!a11ySettings.autoLightweightEnabled) {
+          setAutoLightweightLevel(0);
+        }
+        frames = 0;
+        windowStart = now;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [a11ySettings.autoLightweightEnabled]);
+
+  // Customizable Alt-based keyboard shortcuts (Section 14)
+  useEffect(() => {
+    if (!a11ySettings.keyboardShortcutsEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      const keyChar = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      const combo = `${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${keyChar}`;
+      const sc = a11ySettings.shortcuts;
+      if (combo === sc.home) {
+        e.preventDefault();
+        setActiveView('dashboard');
+      } else if (combo === sc.quake) {
+        e.preventDefault();
+        setActiveView('quake');
+      } else if (combo === sc.weather) {
+        e.preventDefault();
+        setActiveView('weather');
+      } else if (combo === sc.map) {
+        e.preventDefault();
+        setActiveView('map');
+      } else if (combo === sc.status) {
+        e.preventDefault();
+        setActiveView('status');
+      } else if (combo === sc.settings) {
+        e.preventDefault();
+        setActiveView('settings');
+      } else if (combo === sc.glossary) {
+        e.preventDefault();
+        setGlossaryOpen((v) => !v);
+      } else if (combo === sc.readLatest) {
+        e.preventDefault();
+        const latestQuake = records.find((r): r is JMAQuake551 => r.code === 551);
+        if (latestQuake) {
+          enqueueAssistSpeech(
+            `${latestQuake.earthquake.hypocenter.name}で地震。最大震度${latestQuake.earthquake.maxScale / 10}。`,
+            'manual',
+            false,
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [a11ySettings.keyboardShortcutsEnabled, a11ySettings.shortcuts, records, effectiveSpeechLang, eewSpeechSettings]);
+
   useEffect(() => {
     applyThemeToDocument(themeSettings);
     saveThemeSettings(themeSettings);
   }, [themeSettings]);
+
+  useEffect(() => {
+    applyColorVisionToDocument(colorVisionMode);
+    saveColorVisionMode(colorVisionMode);
+  }, [colorVisionMode]);
 
   useEffect(() => {
     saveBgmSettings(bgmSettings);
@@ -228,7 +518,22 @@ export default function App() {
     if (activeEEW && showStartupSplash) {
       setShowStartupSplash(false);
     }
-  }, [activeEEW, showStartupSplash]);
+    if (activeEEW && showA11yOnboarding) {
+      setShowA11yOnboarding(false);
+    }
+  }, [activeEEW, showStartupSplash, showA11yOnboarding]);
+
+  // Offer first-launch color-vision selection right after startup splash unless EEW is active or autostart=1
+  useEffect(() => {
+    if (showStartupSplash || activeEEW || hasTriggeredInitialA11yPromptRef.current) return;
+    hasTriggeredInitialA11yPromptRef.current = true;
+    const isAutoStart =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1';
+    if (!isAutoStart && !hasCompletedA11yOnboarding()) {
+      setShowA11yOnboarding(true);
+    }
+  }, [showStartupSplash, activeEEW]);
 
   // Keep latest speech settings & hub context in a ref so activeEEW updates speak once per alert revision
   const speechContextRef = useRef({
@@ -351,6 +656,13 @@ export default function App() {
     setThemeSettings((prev) => ({
       ...prev,
       backgroundMotion,
+    }));
+  };
+
+  const handleChangeUiStyle = (uiStyle: UiStyleId) => {
+    setThemeSettings((prev) => ({
+      ...prev,
+      uiStyle,
     }));
   };
 
@@ -511,6 +823,170 @@ export default function App() {
     }
   };
 
+  const handleOpenGlossaryTerm = (termId: string) => {
+    setSelectedGlossaryTermId(termId);
+    setGlossaryOpen(true);
+  };
+
+  const handleApplyImportedBackup = (payload: NonNullable<BackupValidationResult['payload']>) => {
+    const s = payload.settings;
+    setLang(s.lang);
+    setThemeSettings(s.theme);
+    setColorVisionMode(s.colorVisionMode);
+    setA11ySettings(s.accessibility);
+    setSoundEnabled(s.soundEnabled);
+    setAutoUpdateEnabled(s.autoUpdateEnabled);
+    setPollIntervalSec(s.pollIntervalSec);
+    setEewSpeechSettings(s.eewSpeech);
+    setBgmSettings((prev) => ({
+      ...prev,
+      ...s.bgm,
+    }));
+  };
+
+  const handleQuickApplyPreset = (presetId: Exclude<AccessibilityPresetId, 'custom'>) => {
+    const res = computePresetApplication(presetId, {
+      a11y: a11ySettings,
+      theme: themeSettings,
+      colorVisionMode,
+      eewSpeechEnabled: eewSpeechSettings.enabled,
+    });
+    setA11ySettings(res.a11y);
+    setThemeSettings(res.theme);
+    setColorVisionMode(res.colorVisionMode);
+    if (res.eewSpeechEnabled !== eewSpeechSettings.enabled) {
+      setEewSpeechSettings((prev) => ({ ...prev, enabled: res.eewSpeechEnabled }));
+    }
+  };
+
+  const handleRunVerificationTest = (testId: VerificationTestId): string | void => {
+    const nowTime = new Date().toLocaleTimeString('ja-JP');
+    switch (testId) {
+      case 'normal_notification':
+        recordAndDispatchNotification(
+          {
+            id: `test-normal-${Date.now()}`,
+            category: 'quake',
+            title: '【TEST / 訓練・動作確認】通常通知テスト',
+            body: 'NEiNの通知システムは正常に動作しています（実際の災害情報ではありません）。',
+            timestampIso: new Date().toISOString(),
+            severity: 'info',
+            statusTag: 'issued',
+            isTest: true,
+          },
+          hub.notificationPrefs,
+        );
+        return lang === 'ja' ? '通常通知テストを送信しました（TEST表記）。' : 'Normal test toast dispatched.';
+      case 'tsunami_warning':
+        setTestFocusEmergencies([
+          {
+            id: `test-tsunami-${Date.now()}`,
+            kind: 'tsunami_warning',
+            title: '【TEST】津波警報発表シミュレーション（相模湾・伊豆諸島）',
+            easyTitle: '【テスト】つなみけいほうが出た想定の訓練です。相模湾に高い津波が来る想定です。',
+            regions: ['神奈川県（予想3m）', '静岡県（予想3m）', '千葉県内房（予想1m）'],
+            actionGuidance: '【訓練確認】実際の津波警報時は、海岸や川沿いから直ちに高台・避難ビルへ避難してください。',
+            issuedAt: nowTime,
+            isTest: true,
+          },
+        ]);
+        if (soundEnabled) playEEWAlertChime(false);
+        return;
+      case 'weather_warning':
+        setTestFocusEmergencies([
+          {
+            id: `test-weather-${Date.now()}`,
+            kind: 'weather_special',
+            title: '【TEST】大雨特別警報シミュレーション（土砂災害・浸水警戒）',
+            easyTitle: '【テスト】おおあめとくべつけいほうが出た想定の訓練です。',
+            regions: ['東京都23区西部', '神奈川県東部'],
+            actionGuidance: '【訓練確認】特別警報時は直ちに命を守る行動をとってください（警戒レベル5相当）。',
+            issuedAt: nowTime,
+            isTest: true,
+          },
+        ]);
+        if (soundEnabled) playEEWAlertChime(false);
+        return;
+      case 'alert_chime':
+        playEEWAlertChime(false);
+        return lang === 'ja' ? '防災警報チャイムを鳴動しました（TEST）。' : 'Played test alert chime.';
+      case 'voice_speech':
+        enqueueAssistSpeech(
+          lang === 'ja'
+            ? 'こちらは訓練・動作確認の音声読み上げテストです。実際の災害ではありません。'
+            : 'This is a verification test of the NEiN disaster voice readout system. Not a real alert.',
+          'test',
+          true,
+        );
+        return lang === 'ja' ? '音声読み上げテストを開始しました（TEST）。' : 'Voice readout test started.';
+      case 'subtitles':
+        setA11ySettings((prev) => ({ ...prev, subtitleEnabled: true }));
+        enqueueAssistSpeech(
+          lang === 'ja'
+            ? '【TEST】字幕表示テストです。聴覚補助モードでは読み上げ文章を正確に字幕バーへ表示します。'
+            : '[TEST] Live subtitle verification. Hearing assist displays exact spoken text here.',
+          'test',
+          true,
+        );
+        return;
+      case 'visual_alert':
+        setA11ySettings((prev) => ({ ...prev, emphasizeEmergencyCards: true }));
+        recordAndDispatchNotification(
+          {
+            id: `test-visual-${Date.now()}`,
+            category: 'eew',
+            title: '【TEST / 訓練・動作確認】非点滅 視覚通知テスト',
+            body: '点滅を使わず、高コントラスト枠線とテキストで安全に緊急度を示します。',
+            timestampIso: new Date().toISOString(),
+            severity: 'warning',
+            statusTag: 'issued',
+            isTest: true,
+          },
+          hub.notificationPrefs,
+        );
+        return lang === 'ja' ? '非点滅の視覚通知・緊急カード枠強調を確認しました。' : 'Non-flashing visual alert verified.';
+      case 'vibration':
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate([180, 90, 180]);
+          return lang === 'ja' ? '振動パターン（180ms-90ms-180ms）を送信しました。' : 'Vibration pattern triggered.';
+        }
+        return lang === 'ja'
+          ? 'このブラウザ・端末は Vibration API に非対応です（正常にフォールバックしました）。'
+          : 'Vibration API is not supported on this device/browser.';
+      case 'emergency_focus':
+        setTestFocusEmergencies([
+          {
+            id: `test-focus-eew-${Date.now()}`,
+            kind: 'eew',
+            title: '【TEST】緊急地震速報（警報）相模湾 M7.0 予想震度6弱',
+            easyTitle: '【テスト】緊急地震速報の訓練です。相模湾で強い揺れが予想されています。',
+            regions: ['神奈川県', '東京都', '静岡県', '千葉県'],
+            actionGuidance: '【訓練確認】頭を守って、机の下など安全な場所で揺れがおさまるのを待ってください。',
+            issuedAt: nowTime,
+            isTest: true,
+          },
+          {
+            id: `test-focus-tsunami-${Date.now()}`,
+            kind: 'tsunami_major',
+            title: '【TEST】大津波警報（同時発生シミュレーション）',
+            easyTitle: '【テスト】おおつなみけいほうが同時に出た想定の訓練です。',
+            regions: ['相模湾沿岸（予想5m）', '伊豆諸島（予想3m）'],
+            actionGuidance: '【訓練確認】複数の緊急警報が同時発生しても、NEiNは双方を見落とさず並列表示します。',
+            issuedAt: nowTime,
+            isTest: true,
+          },
+        ]);
+        if (soundEnabled) playEEWAlertChime(false);
+        return;
+      case 'color_vision_check':
+        setActiveView('settings');
+        return;
+      case 'offline_preview':
+        setTestOfflinePreview(true);
+        return;
+    }
+  };
+
   const mobileSubItems: Array<{ id: QuakeFilter; label: string }> = [
     { id: 'all', label: m.list.tabAll },
     { id: 'quake', label: m.list.tabQuake },
@@ -522,13 +998,99 @@ export default function App() {
     <div
       id="top"
       className={`relative flex min-h-screen flex-col text-slate-900 transition-colors dark:text-slate-100 ${
-        effectiveBgMotion === 'off' ? 'bg-[var(--nein-canvas)]' : 'bg-transparent'
+        effectiveBgMotion === 'off' || effectiveSafeMode ? 'bg-[var(--nein-canvas)]' : 'bg-transparent'
       }`}
     >
-      <BackgroundMotionLayer
-        motion={themeSettings.backgroundMotion}
-        themeMode={themeSettings.mode}
-      />
+      {/* Skip-to-main-content keyboard link (Section 14) */}
+      <a href="#main-content" className="nein-skip-link">
+        {lang === 'ja' ? 'メインコンテンツへスキップ' : 'Skip to main content'}
+      </a>
+
+      {/* Throttled ARIA Live Region for Screen Readers (Section 13) */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srLiveMessage}
+      </div>
+
+      {!effectiveSafeMode && (
+        <BackgroundMotionLayer
+          motion={themeSettings.backgroundMotion}
+          themeMode={themeSettings.mode}
+          motionMode={
+            emergencyFocusActive || autoLightweightLevel >= 2
+              ? 'off'
+              : autoLightweightLevel === 1 && a11ySettings.motionMode === 'standard'
+              ? 'reduced'
+              : a11ySettings.motionMode
+          }
+        />
+      )}
+
+      {/* Safe Mode Top Banner (Section 21) */}
+      {effectiveSafeMode && (
+        <div
+          role="status"
+          data-testid="safe-mode-banner"
+          className="relative z-50 border-b-2 border-amber-500 bg-amber-100 dark:bg-amber-950 text-amber-950 dark:text-amber-100 px-4 py-2 text-xs"
+        >
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-extrabold">
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {lang === 'ja'
+                ? 'セーフモードで稼働中（Classic UI固定・装飾・背景・BGM停止／防災受信と設定保護は維持）'
+                : 'Safe Mode Active (Classic UI, decorative FX & BGM disabled; normal settings safely preserved)'}
+            </span>
+            <button
+              type="button"
+              data-testid="exit-safe-mode-banner-btn"
+              onClick={() => setA11ySettings((prev) => ({ ...prev, safeModeEnabled: false }))}
+              className="px-3 py-1 rounded bg-emerald-700 text-white font-bold"
+            >
+              {lang === 'ja' ? '通常モードへ復帰' : 'Return to Normal Mode'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Offline Warning Banner (Section 19) */}
+      <div className="relative z-50">
+        <OfflineWarningBanner
+          isOffline={!isOnline}
+          isTestPreview={testOfflinePreview}
+          lang={lang}
+          lastUpdatedAt={lastUpdated}
+          onRetryOnline={() => {
+            setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+            void refreshNow();
+            void hub.refreshEverything();
+          }}
+          onOpenGlossary={() => setGlossaryOpen(true)}
+          onExitTestPreview={() => setTestOfflinePreview(false)}
+        />
+      </div>
+
+      {/* Emergency Focus Mode Priority Panel (Section 16) */}
+      {emergencyFocusActive && (
+        <div className="relative z-50">
+          <EmergencyFocusOverlay
+            emergencies={activeEmergencies}
+            lang={lang}
+            a11y={a11ySettings}
+            colorVisionMode={colorVisionMode}
+            bgmPaused={bgmSettings.enabled}
+            onDismiss={() => {
+              if (activeEmergencies.every((e) => e.isTest)) {
+                setTestFocusEmergencies([]);
+              } else {
+                setEmergencyFocusMinimized(true);
+              }
+            }}
+            onSpeakSummary={(txt) =>
+              enqueueAssistSpeech(txt, 'eew', activeEmergencies.every((e) => e.isTest))
+            }
+            onOpenGlossaryTerm={handleOpenGlossaryTerm}
+          />
+        </div>
+      )}
 
       <Header
         lang={lang}
@@ -793,14 +1355,17 @@ export default function App() {
       )}
 
       <main
+        id="main-content"
+        tabIndex={-1}
         key={activeView}
         className={`nein-view-stage relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-5 px-4 py-5 sm:px-6 ${
-          bgmSettings.enabled ? 'pb-28' : ''
+          bgmSettings.enabled || a11ySettings.subtitleEnabled ? 'pb-28' : ''
         }`}
       >
         {activeView === 'dashboard' ? (
           <ComprehensiveDashboard
             lang={lang}
+            colorVisionMode={colorVisionMode}
             cards={hub.dashboardCards}
             onMoveCard={hub.moveDashboardCard}
             onToggleVisible={hub.toggleDashboardCardVisible}
@@ -828,6 +1393,7 @@ export default function App() {
             lang={lang}
             isActive={activeView === 'weather'}
             themeMode={themeSettings.mode}
+            colorVisionMode={colorVisionMode}
           />
         ) : activeView === 'radar' ? (
           <RadarSatelliteView
@@ -849,6 +1415,7 @@ export default function App() {
         ) : activeView === 'hazards' ? (
           <DisasterHazardsView
             lang={lang}
+            colorVisionMode={colorVisionMode}
             xmlBulletins={hub.xmlBulletins}
             timelines={hub.radarTimelines}
             onRefresh={() => void hub.refreshCoreFeeds(true)}
@@ -856,6 +1423,7 @@ export default function App() {
         ) : activeView === 'volcano' ? (
           <VolcanoView
             lang={lang}
+            colorVisionMode={colorVisionMode}
             volcanoes={hub.volcanoes}
             xmlBulletins={hub.xmlBulletins}
             onRefresh={() => void hub.refreshEverything()}
@@ -872,6 +1440,7 @@ export default function App() {
         ) : activeView === 'map' ? (
           <NationalDisasterMap
             lang={lang}
+            colorVisionMode={colorVisionMode}
             config={hub.mapConfig}
             onChangeConfig={hub.setMapConfig}
             onResetConfig={hub.resetMapConfig}
@@ -887,6 +1456,7 @@ export default function App() {
         ) : activeView === 'jma_quake' || activeView === 'tsunami' ? (
           <QuakeExtendedPanel
             lang={lang}
+            colorVisionMode={colorVisionMode}
             mode={activeView}
             jmaQuakes={hub.jmaQuakes}
             jmaTsunamis={hub.jmaTsunamis}
@@ -897,6 +1467,7 @@ export default function App() {
         ) : activeView === 'map_generator' ? (
           <NeinMapGeneratorView
             lang={lang}
+            colorVisionMode={colorVisionMode}
             records={records}
             initialRecordId={mapGenTargetRecordId}
             initialMode={mapGenInitialMode}
@@ -904,6 +1475,7 @@ export default function App() {
             onChangeSettings={setMapGenSettings}
             autoGeneratedEntries={autoGeneratedEntries}
             onClearAutoHistory={clearAutoHistory}
+            showMapTextSummary={a11ySettings.showMapTextSummary}
           />
         ) : activeView === 'life_calc' ||
           activeView === 'life_timer' ||
@@ -949,6 +1521,14 @@ export default function App() {
               void refreshNow();
               void hub.refreshEverything();
             }}
+            isOnline={isOnline}
+            measuredFps={measuredFps}
+            autoLightweightLevel={autoLightweightLevel}
+            safeModeEnabled={effectiveSafeMode}
+            uiStyle={effectiveSafeMode ? 'classic' : themeSettings.uiStyle}
+            colorVisionMode={colorVisionMode}
+            hasCachedQuakes={records.length > 0}
+            hasCachedWeather={Object.keys(hub.regionSnapshots).length > 0}
           />
         ) : activeView === 'settings' ? (
           <SystemSettingsPanel
@@ -956,6 +1536,11 @@ export default function App() {
             onChangeLang={setLang}
             themeMode={themeSettings.mode}
             onToggleThemeMode={handleToggleThemeMode}
+            uiStyle={themeSettings.uiStyle}
+            onChangeUiStyle={handleChangeUiStyle}
+            colorVisionMode={colorVisionMode}
+            onChangeColorVision={setColorVisionMode}
+            onReopenA11yOnboarding={() => setShowA11yOnboarding(true)}
             colorTheme={themeSettings.colorTheme}
             onSelectColorTheme={handleSelectColorTheme}
             backgroundMotion={themeSettings.backgroundMotion}
@@ -985,11 +1570,25 @@ export default function App() {
             eewSpeechSettings={eewSpeechSettings}
             onChangeEewSpeechSettings={setEewSpeechSettings}
             currentLocation={currentLocation}
-            isEewSpeaking={isEewSpeaking}
+            isEewSpeaking={isEewSpeaking || isQueueSpeaking}
             lastSpokenScript={lastSpokenScript}
             speechError={speechError}
             onTestEewSpeech={handleTestEewSpeech}
-            onStopEewSpeech={handleStopEewSpeech}
+            onStopEewSpeech={() => {
+              handleStopEewSpeech();
+              disasterSpeechQueue.stopAll();
+            }}
+            a11ySettings={a11ySettings}
+            onChangeA11ySettings={setA11ySettings}
+            themeSettings={themeSettings}
+            onChangeThemeSettings={setThemeSettings}
+            measuredFps={measuredFps}
+            autoLightweightLevel={autoLightweightLevel}
+            onApplyImportedBackup={handleApplyImportedBackup}
+            onOpenGlossary={() => setGlossaryOpen(true)}
+            onOpenTestHub={() => setIsTestModalOpen(true)}
+            onOpenDiagnostics={() => setActiveView('status')}
+            onSpeakSample={(txt) => enqueueAssistSpeech(txt, 'test', true)}
           />
         ) : (
           <>
@@ -1017,6 +1616,7 @@ export default function App() {
             <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
               <QuakeList
                 lang={lang}
+                colorVisionMode={colorVisionMode}
                 records={filteredRecords}
                 totalCount={records.length}
                 selectedId={selectedId}
@@ -1049,6 +1649,7 @@ export default function App() {
               <div ref={detailContainerRef} className="min-w-0 flex-1">
                 <QuakeDetailPanel
                   lang={lang}
+                  colorVisionMode={colorVisionMode}
                   records={records}
                   selectedRecord={selectedRecord}
                   onSelectRecord={setSelectedId}
@@ -1056,6 +1657,9 @@ export default function App() {
                   colorTheme={themeSettings.colorTheme}
                   mapGenSettings={mapGenSettings}
                   onOpenMapGenerator={handleOpenMapGenerator}
+                  a11ySettings={a11ySettings}
+                  onOpenGlossaryTerm={handleOpenGlossaryTerm}
+                  onSpeakText={(txt) => enqueueAssistSpeech(txt, 'manual', false)}
                 />
               </div>
             </div>
@@ -1077,6 +1681,7 @@ export default function App() {
 
       <EEWWarningModal
         lang={lang}
+        colorVisionMode={colorVisionMode}
         speechLang={effectiveSpeechLang}
         alert={activeEEW}
         records={records}
@@ -1099,19 +1704,41 @@ export default function App() {
         isOpen={isTestModalOpen}
         onClose={() => setIsTestModalOpen(false)}
         onDispatch={triggerTestEEW}
+        onRunVerificationTest={handleRunVerificationTest}
+      />
+
+      <LiveSubtitleBar
+        subtitle={subtitleState}
+        visible={a11ySettings.subtitleEnabled || subtitleState.isTest}
+        lang={lang}
+        onReplay={() => disasterSpeechQueue.replayLast()}
+        onStop={() => disasterSpeechQueue.stopAll()}
+        onDismiss={() => disasterSpeechQueue.dismissSubtitle()}
+      />
+
+      <DisasterGlossaryDrawer
+        open={glossaryOpen}
+        initialTermId={selectedGlossaryTermId}
+        lang={lang}
+        hasActiveEmergency={Boolean(activeEEW) || emergencyFocusActive}
+        onClose={() => setGlossaryOpen(false)}
+        onSpeakText={(txt) => enqueueAssistSpeech(txt, 'manual', false)}
       />
 
       <BgmPlayerEngine
         lang={lang}
-        settings={bgmSettings}
-        isEmergencyDucking={Boolean(activeEEW)}
-        isSpeechReading={isEewSpeaking && eewSpeechSettings.duckBgmDuringSpeech}
+        settings={effectiveSafeMode ? { ...bgmSettings, enabled: false } : bgmSettings}
+        isEmergencyDucking={Boolean(activeEEW) || emergencyFocusActive || effectiveSafeMode}
+        isSpeechReading={(isEewSpeaking || isQueueSpeaking) && eewSpeechSettings.duckBgmDuringSpeech}
         speechStatusText={
           isEewSpeaking
             ? `${localizeJapanesePlaceName(currentLocation.prefectureName, effectiveSpeechLang)} — ${lastSpokenScript ?? ''}`
             : null
         }
-        onStopSpeech={handleStopEewSpeech}
+        onStopSpeech={() => {
+          handleStopEewSpeech();
+          disasterSpeechQueue.stopAll();
+        }}
         onToggleEnabled={() =>
           setBgmSettings((prev) => ({
             ...prev,
@@ -1142,6 +1769,32 @@ export default function App() {
           onComplete={() => setShowStartupSplash(false)}
         />
       )}
+
+      <AccessibilityOnboardingModal
+        isOpen={showA11yOnboarding && !showStartupSplash && !activeEEW}
+        lang={lang}
+        colorVisionMode={colorVisionMode}
+        onSelectMode={setColorVisionMode}
+        onSelectLang={setLang}
+        fontScale={a11ySettings.fontScale}
+        onSelectFontScale={(fontScale) =>
+          setA11ySettings((prev) => ({ ...prev, fontScale, activePreset: 'custom' }))
+        }
+        speechEnabled={eewSpeechSettings.enabled}
+        onToggleSpeech={(enabled) =>
+          setEewSpeechSettings((prev) => ({ ...prev, enabled }))
+        }
+        motionMode={a11ySettings.motionMode}
+        onSelectMotionMode={(motionMode) =>
+          setA11ySettings((prev) => ({ ...prev, motionMode, activePreset: 'custom' }))
+        }
+        activePreset={a11ySettings.activePreset}
+        onQuickApplyPreset={handleQuickApplyPreset}
+        onComplete={() => {
+          markA11yOnboardingCompleted();
+          setShowA11yOnboarding(false);
+        }}
+      />
     </div>
   );
 }

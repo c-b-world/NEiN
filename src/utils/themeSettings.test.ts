@@ -9,16 +9,21 @@ import {
   isValidBackgroundMotion,
   isValidColorTheme,
   isValidThemeMode,
+  isValidUiStyle,
   resolveEffectiveBackgroundMotion,
 } from './themeSettings';
 
-test('themeSettings validates dark/light modes and all 5 color theme ids', () => {
+test('themeSettings validates dark/light modes, uiStyle, and all 5 color theme ids', () => {
   assert.equal(DEFAULT_THEME_SETTINGS.mode, 'dark');
   assert.equal(DEFAULT_THEME_SETTINGS.colorTheme, 'sky');
   assert.equal(DEFAULT_THEME_SETTINGS.backgroundMotion, 'off');
+  assert.equal(DEFAULT_THEME_SETTINGS.uiStyle, 'liquid_glass');
   assert.equal(isValidThemeMode('dark'), true);
   assert.equal(isValidThemeMode('light'), true);
   assert.equal(isValidThemeMode('sepia'), false);
+  assert.equal(isValidUiStyle('classic'), true);
+  assert.equal(isValidUiStyle('liquid_glass'), true);
+  assert.equal(isValidUiStyle('neumorphism'), false);
 
   assert.equal(COLOR_THEME_OPTIONS.length, 5);
   for (const option of COLOR_THEME_OPTIONS) {

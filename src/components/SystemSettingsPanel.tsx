@@ -6,6 +6,7 @@ import {
   BellOff,
   Check,
   CloudSun,
+  Droplets,
   Flower2,
   Globe,
   Leaf,
@@ -45,12 +46,21 @@ import {
   COLOR_THEME_OPTIONS,
   type ColorThemeId,
   type ThemeMode,
+  type UiStyleId,
   resolveEffectiveBackgroundMotion,
 } from '../utils/themeSettings';
 import { formatJstTimestamp } from '../utils/weatherParser';
 import type { BgmSettings } from '../utils/bgmManager';
+import type { ColorVisionMode } from '../utils/colorVision';
 import type { CurrentLocationContext, EewSpeechSettings } from '../utils/eewSpeech';
+import type {
+  AccessibilityAssistSettings as A11ySettings,
+  BackupValidationResult,
+} from '../utils/accessibilitySettings';
+import type { ThemeSettings } from '../utils/themeSettings';
 import { BgmSettingsSection } from './BgmSettingsSection';
+import { ColorVisionSettingsSection } from './ColorVisionSettingsSection';
+import { AccessibilityAssistSettings } from './assist/AccessibilityAssistSettings';
 
 const BG_MOTION_COPY: Record<
   AppLanguage,
@@ -107,6 +117,76 @@ const BG_MOTION_COPY: Record<
   },
 };
 
+const UI_STYLE_COPY: Record<
+  AppLanguage,
+  {
+    title: string;
+    desc: string;
+    onLabel: string;
+    offLabel: string;
+    classicTitle: string;
+    classicDesc: string;
+    glassTitle: string;
+    glassDesc: string;
+    sampleAction: string;
+    sampleSecondary: string;
+    attribution: string;
+  }
+> = {
+  ja: {
+    title: 'Liquid Glass UI デザイン',
+    desc: 'すりガラスの透過感・繊細な光沢エッジ・丸みのあるカプセルボタンを取り入れた Liquid Glass UI と、従来のクラシックデザインをいつでも切り替えられます。',
+    onLabel: 'Liquid Glass ON',
+    offLabel: 'クラシック (OFF)',
+    classicTitle: 'クラシックデザイン',
+    classicDesc: 'フラットで引き締まった従来のボタン・カードスタイル。',
+    glassTitle: 'Liquid Glass UI',
+    glassDesc: '背景をほのかに透過するガラス質感と自然な立体感のボタン・カード。',
+    sampleAction: '最新に更新',
+    sampleSecondary: '詳細',
+    attribution: 'デザイン参照: bilalgursen/liquid-glass (MIT) ／ 震度・警報カラーと可読性は常に維持されます',
+  },
+  en: {
+    title: 'Liquid Glass UI Design',
+    desc: 'Switch anytime between the translucent frosted Liquid Glass UI with specular rims and capsule buttons, or the classic crisp button design.',
+    onLabel: 'Liquid Glass ON',
+    offLabel: 'Classic (OFF)',
+    classicTitle: 'Classic Design',
+    classicDesc: 'Flat, high-density standard buttons and bordered cards.',
+    glassTitle: 'Liquid Glass UI',
+    glassDesc: 'Refined frosted glass panels, specular edge highlights, and tactile capsule buttons.',
+    sampleAction: 'Refresh',
+    sampleSecondary: 'Details',
+    attribution: 'Inspired by bilalgursen/liquid-glass (MIT) · Seismic intensity & alert colors stay unchanged',
+  },
+  zh: {
+    title: 'Liquid Glass UI 界面风格',
+    desc: '可随时在带有磨砂通透质感、细腻高光边框与胶囊按钮的 Liquid Glass UI 与传统经典按钮设计之间切换。',
+    onLabel: 'Liquid Glass 开启',
+    offLabel: '经典模式 (关闭)',
+    classicTitle: '经典设计',
+    classicDesc: '利落扁平的原有按钮与卡片样式。',
+    glassTitle: 'Liquid Glass UI',
+    glassDesc: '柔和通透的液态玻璃面板与自然立体的胶囊按钮。',
+    sampleAction: '立即刷新',
+    sampleSecondary: '详情',
+    attribution: '设计参考：bilalgursen/liquid-glass (MIT) · 震度与警报配色保持独立不变',
+  },
+  ko: {
+    title: 'Liquid Glass UI 디자인',
+    desc: '은은한 반투명 유리 질감・광택 테두리・캡슐 버튼이 적용된 Liquid Glass UI와 기존 클래식 버튼 디자인을 언제든지 전환할 수 있습니다.',
+    onLabel: 'Liquid Glass ON',
+    offLabel: '클래식 (OFF)',
+    classicTitle: '클래식 디자인',
+    classicDesc: '간결하고 또렷한 기존 버튼 및 카드 스타일.',
+    glassTitle: 'Liquid Glass UI',
+    glassDesc: '배경이 자연스럽게 비치는 유리 질감 카드와 입체감 있는 캡슐 버튼.',
+    sampleAction: '새로고침',
+    sampleSecondary: '상세',
+    attribution: '디자인 참고: bilalgursen/liquid-glass (MIT) · 진도 및 경보 색상은 항상 유지됩니다',
+  },
+};
+
 function renderMotionIcon(id: BackgroundMotionId) {
   switch (id) {
     case 'spring':
@@ -129,6 +209,11 @@ interface SystemSettingsPanelProps {
   onChangeLang: (lang: AppLanguage) => void;
   themeMode: ThemeMode;
   onToggleThemeMode: () => void;
+  uiStyle: UiStyleId;
+  onChangeUiStyle: (style: UiStyleId) => void;
+  colorVisionMode: ColorVisionMode;
+  onChangeColorVision: (mode: ColorVisionMode) => void;
+  onReopenA11yOnboarding?: () => void;
   colorTheme: ColorThemeId;
   onSelectColorTheme: (id: ColorThemeId) => void;
   backgroundMotion: BackgroundMotionId;
@@ -163,6 +248,18 @@ interface SystemSettingsPanelProps {
   speechError: string | null;
   onTestEewSpeech: () => void;
   onStopEewSpeech: () => void;
+  // Accessibility & Assist System (Sections 3–27)
+  a11ySettings?: A11ySettings;
+  onChangeA11ySettings?: (next: A11ySettings) => void;
+  themeSettings?: ThemeSettings;
+  onChangeThemeSettings?: (next: ThemeSettings) => void;
+  measuredFps?: number | null;
+  autoLightweightLevel?: 0 | 1 | 2;
+  onApplyImportedBackup?: (payload: NonNullable<BackupValidationResult['payload']>) => void;
+  onOpenGlossary?: () => void;
+  onOpenTestHub?: () => void;
+  onOpenDiagnostics?: () => void;
+  onSpeakSample?: (text: string) => void;
 }
 
 export function SystemSettingsPanel({
@@ -170,6 +267,11 @@ export function SystemSettingsPanel({
   onChangeLang,
   themeMode,
   onToggleThemeMode,
+  uiStyle,
+  onChangeUiStyle,
+  colorVisionMode,
+  onChangeColorVision,
+  onReopenA11yOnboarding,
   colorTheme,
   onSelectColorTheme,
   backgroundMotion,
@@ -204,13 +306,26 @@ export function SystemSettingsPanel({
   speechError,
   onTestEewSpeech,
   onStopEewSpeech,
+  a11ySettings,
+  onChangeA11ySettings,
+  themeSettings,
+  onChangeThemeSettings,
+  measuredFps = null,
+  autoLightweightLevel = 0,
+  onApplyImportedBackup,
+  onOpenGlossary,
+  onOpenTestHub,
+  onOpenDiagnostics,
+  onSpeakSample,
 }: SystemSettingsPanelProps) {
   const m = getMessages(lang);
   const ext = getExtendedMessages(lang);
   const bgCopy = BG_MOTION_COPY[lang] ?? BG_MOTION_COPY.ja;
+  const uiStyleCopy = UI_STYLE_COPY[lang] ?? UI_STYLE_COPY.ja;
   const [selectedAddOffice, setSelectedAddOffice] = useState('130000');
   const [geoStatus, setGeoStatus] = useState<string | null>(null);
   const isDark = themeMode === 'dark';
+  const isLiquidGlass = uiStyle === 'liquid_glass';
   const activeThemeOption =
     COLOR_THEME_OPTIONS.find((opt) => opt.id === colorTheme) ?? COLOR_THEME_OPTIONS[0];
   const activeLangOption =
@@ -399,6 +514,199 @@ export function SystemSettingsPanel({
           </button>
         </div>
       </div>
+
+      {/* 2.5. Liquid Glass UI Style ON/OFF Toggle & Comparison Selector */}
+      <div
+        data-testid="liquid-glass-section"
+        className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-surface)] p-5 sm:p-6"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)]">
+              <Droplets className="h-5 w-5 text-[var(--nein-accent-text)]" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {uiStyleCopy.title}
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                {uiStyleCopy.desc}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isLiquidGlass}
+            data-testid="liquid-glass-switch"
+            onClick={() => onChangeUiStyle(isLiquidGlass ? 'classic' : 'liquid_glass')}
+            aria-label={uiStyleCopy.title}
+            className="inline-flex min-h-[42px] items-center justify-between gap-3 rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] px-4 py-2 text-xs font-semibold text-slate-900 transition-colors hover:border-[var(--nein-accent-border)] dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nein-accent)]"
+          >
+            <span className="flex items-center gap-2">
+              <Droplets
+                className={`h-4 w-4 ${
+                  isLiquidGlass ? 'text-[var(--nein-accent-text)]' : 'text-slate-500 dark:text-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{isLiquidGlass ? uiStyleCopy.onLabel : uiStyleCopy.offLabel}</span>
+            </span>
+
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                isLiquidGlass ? 'bg-[var(--nein-accent)]' : 'bg-slate-400'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                  isLiquidGlass ? 'translate-x-4.5' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label={uiStyleCopy.title}
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
+          {/* Classic Design Option */}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!isLiquidGlass}
+            data-testid="ui-style-classic-btn"
+            onClick={() => onChangeUiStyle('classic')}
+            className={`flex flex-col justify-between rounded-lg border p-3.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nein-accent)] ${
+              !isLiquidGlass
+                ? 'border-[var(--nein-accent)] bg-[var(--nein-accent-soft)]'
+                : 'border-[var(--nein-border)] bg-[var(--nein-sub)] hover:border-slate-400 dark:hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {uiStyleCopy.classicTitle}
+              </span>
+              {!isLiquidGlass ? (
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--nein-accent)] px-2 py-0.5 text-[11px] font-bold text-[var(--nein-accent-contrast)]">
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  {m.settings.colorApplied}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {m.settings.colorSelect}
+                </span>
+              )}
+            </div>
+
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              {uiStyleCopy.classicDesc}
+            </p>
+
+            {/* Mini Visual Preview: Classic */}
+            <div
+              aria-hidden="true"
+              className="mt-3 flex items-center justify-between gap-2 rounded-md border border-slate-300/80 bg-slate-100/90 px-3 py-2.5 dark:border-slate-700/80 dark:bg-slate-900/90"
+            >
+              <span className="nein-lg-preview-classic border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                {uiStyleCopy.sampleSecondary}
+              </span>
+              <span className="nein-lg-preview-classic bg-[var(--nein-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--nein-accent-contrast)]">
+                {uiStyleCopy.sampleAction}
+              </span>
+            </div>
+          </button>
+
+          {/* Liquid Glass UI Option */}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={isLiquidGlass}
+            data-testid="ui-style-liquid-glass-btn"
+            onClick={() => onChangeUiStyle('liquid_glass')}
+            className={`flex flex-col justify-between rounded-lg border p-3.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nein-accent)] ${
+              isLiquidGlass
+                ? 'border-[var(--nein-accent)] bg-[var(--nein-accent-soft)]'
+                : 'border-[var(--nein-border)] bg-[var(--nein-sub)] hover:border-slate-400 dark:hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {uiStyleCopy.glassTitle}
+              </span>
+              {isLiquidGlass ? (
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--nein-accent)] px-2 py-0.5 text-[11px] font-bold text-[var(--nein-accent-contrast)]">
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                  {m.settings.colorApplied}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {m.settings.colorSelect}
+                </span>
+              )}
+            </div>
+
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              {uiStyleCopy.glassDesc}
+            </p>
+
+            {/* Mini Visual Preview: Liquid Glass */}
+            <div
+              aria-hidden="true"
+              className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/30 bg-gradient-to-r from-sky-500/20 via-indigo-500/15 to-cyan-400/20 px-3 py-2.5 dark:border-white/15 dark:from-sky-400/20 dark:via-indigo-500/20 dark:to-cyan-300/15"
+            >
+              <span className="nein-lg-preview-glass px-3 py-1 text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                {uiStyleCopy.sampleSecondary}
+              </span>
+              <span className="rounded-full border border-white/35 bg-[var(--nein-accent)] px-3.5 py-1 text-[11px] font-semibold text-[var(--nein-accent-contrast)] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_4px_12px_rgba(0,0,0,0.16)]">
+                {uiStyleCopy.sampleAction}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+          {uiStyleCopy.attribution}
+        </p>
+      </div>
+
+      {/* 2.8. Accessibility & Assist System Hub (7 Subcategories + Embedded Color Vision) */}
+      {a11ySettings && onChangeA11ySettings && themeSettings && onChangeThemeSettings ? (
+        <AccessibilityAssistSettings
+          lang={lang}
+          a11y={a11ySettings}
+          onChangeA11y={onChangeA11ySettings}
+          colorVisionMode={colorVisionMode}
+          onChangeColorVision={onChangeColorVision}
+          theme={themeSettings}
+          onChangeTheme={onChangeThemeSettings}
+          eewSpeech={eewSpeechSettings}
+          onChangeEewSpeech={(next) => onChangeEewSpeechSettings(() => next)}
+          bgm={bgmSettings}
+          soundEnabled={soundEnabled}
+          autoUpdateEnabled={autoUpdateEnabled}
+          pollIntervalSec={pollIntervalSec}
+          measuredFps={measuredFps}
+          autoLightweightLevel={autoLightweightLevel}
+          onApplyImportedBackup={onApplyImportedBackup ?? (() => {})}
+          onOpenGlossary={onOpenGlossary ?? (() => {})}
+          onOpenTestHub={onOpenTestHub ?? (() => {})}
+          onOpenDiagnostics={onOpenDiagnostics ?? (() => {})}
+          onReopenOnboarding={onReopenA11yOnboarding ?? (() => {})}
+          onSpeakSample={onSpeakSample ?? onTestEewSpeech}
+        />
+      ) : (
+        <ColorVisionSettingsSection
+          lang={lang}
+          colorVisionMode={colorVisionMode}
+          onChangeColorVision={onChangeColorVision}
+          onReopenOnboarding={onReopenA11yOnboarding}
+        />
+      )}
 
       {/* 3. Dual-Mode Color Theme Button Selector */}
       <div className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-surface)] p-5 sm:p-6">

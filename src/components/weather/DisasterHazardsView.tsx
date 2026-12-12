@@ -1,6 +1,13 @@
 import { AlertTriangle, CloudRain, Info, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { JmaXmlBulletin } from '../../types/disaster';
+import {
+  type ColorVisionMode,
+  type DisasterAlertTier,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getPatternCssClass,
+} from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import {
@@ -17,9 +24,17 @@ interface DisasterHazardsViewProps {
   xmlBulletins: JmaXmlBulletin[];
   timelines: RadarTimelinesBundle | null;
   onRefresh: () => void;
+  colorVisionMode?: ColorVisionMode;
 }
 
 type KikikuruLayerType = 'land' | 'inund' | 'flood_mesh';
+
+const ALERT_LEVEL_TIERS: Record<string, DisasterAlertTier> = {
+  'Lv.5': 'special_warning',
+  'Lv.4': 'eew_warning',
+  'Lv.3': 'warning',
+  'Lv.2': 'advisory',
+};
 
 const ALERT_LEVELS: Array<{
   level: string;
@@ -98,8 +113,10 @@ export function DisasterHazardsView({
   xmlBulletins,
   timelines,
   onRefresh,
+  colorVisionMode = 'standard',
 }: DisasterHazardsViewProps) {
   const ext = getExtendedMessages(lang);
+  const cvPalette = getAccessibleMapPalette(colorVisionMode);
   const [riskType, setRiskType] = useState<KikikuruLayerType>('land');
   const [renderTick, setRenderTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -255,22 +272,31 @@ export function DisasterHazardsView({
           {ext.hazards.alertLevelsTitle}
         </h3>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {ALERT_LEVELS.map((row) => (
-            <div
-              key={row.level}
-              className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-2.5 text-xs"
-            >
-              <span className={`inline-block rounded border px-2 py-0.5 font-mono text-[11px] font-bold ${row.colorClass}`}>
-                {row.level}
-              </span>
-              <div className="mt-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                {row.evacAction[lang]}
+          {ALERT_LEVELS.map((row) => {
+            const tier = ALERT_LEVEL_TIERS[row.level] ?? 'info';
+            const st = getAccessibleAlertStyle(tier, colorVisionMode);
+            const patCls = cvPalette.useIntensityPatterns ? getPatternCssClass(st.pattern) : '';
+            return (
+              <div
+                key={row.level}
+                className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-2.5 text-xs"
+              >
+                <span
+                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-bold ${patCls}`}
+                  style={{ backgroundColor: st.bg, color: st.fg, borderColor: st.border }}
+                >
+                  <span aria-hidden="true">{st.symbol}</span>
+                  <span>{row.level}</span>
+                </span>
+                <div className="mt-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                  {row.evacAction[lang]}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  {row.jmaRef[lang]}
+                </div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                {row.jmaRef[lang]}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

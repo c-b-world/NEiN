@@ -7,14 +7,19 @@ import {
   planIntensityMarkerLayout,
 } from './quakeDetailedIntensity';
 import {
-  INTENSITY_COLOR_MAP,
+  type AccessibleMapColors,
+  type ColorVisionMode,
+  type ScalePatternType,
+  getAccessibleMapPalette,
+  getColorVisionOption,
+} from './colorVision';
+import {
   MAP_BASE_COLORS,
   type MapGeneratorSettings,
   type MapRenderDocument,
   NEIN_OFFICIAL_URL,
   PREFECTURE_META,
   VALID_INTENSITY_SCALES,
-  getIntensityMapColor,
   getMapImageCopy,
   getPrefectureLabel,
   projectLonLatToJpnAtlas,
@@ -178,6 +183,7 @@ function traceLines(
 function createDiagonalHatchPattern(
   ctx: CanvasRenderingContext2D,
   unitScale: number,
+  hatchColor: string,
 ): CanvasPattern | null {
   const tileSize = Math.max(8, Math.round(12 * unitScale));
   const patCanvas = document.createElement('canvas');
@@ -186,7 +192,7 @@ function createDiagonalHatchPattern(
   const pCtx = patCanvas.getContext('2d');
   if (!pCtx) return null;
 
-  pCtx.strokeStyle = 'rgba(255, 69, 69, 0.86)';
+  pCtx.strokeStyle = hatchColor;
   pCtx.lineWidth = Math.max(1.6, 2.2 * unitScale);
   pCtx.beginPath();
   pCtx.moveTo(-tileSize / 2, tileSize / 2);
@@ -200,23 +206,89 @@ function createDiagonalHatchPattern(
   return ctx.createPattern(patCanvas, 'repeat');
 }
 
-function getPrefectureFillColor(
+function createScaleCanvasPattern(
+  ctx: CanvasRenderingContext2D,
+  pattern: ScalePatternType,
+  inkHex: string,
+  unitScale: number,
+): CanvasPattern | null {
+  if (pattern === 'none') return null;
+  const tile = Math.max(8, Math.round((pattern === 'diag_sparse' ? 12 : 9) * unitScale));
+  const c = document.createElement('canvas');
+  c.width = tile;
+  c.height = tile;
+  const p = c.getContext('2d');
+  if (!p) return null;
+
+  p.strokeStyle = inkHex;
+  p.fillStyle = inkHex;
+  p.globalAlpha = inkHex.toUpperCase() === '#FFFFFF' ? 0.34 : 0.28;
+
+  if (pattern === 'dots') {
+    const r = Math.max(1.1, 1.45 * unitScale);
+    p.beginPath();
+    p.arc(tile * 0.5, tile * 0.5, r, 0, Math.PI * 2);
+    p.fill();
+  } else if (pattern === 'diag_sparse' || pattern === 'diag_dense') {
+    p.lineWidth = Math.max(1.2, (pattern === 'diag_dense' ? 1.9 : 1.35) * unitScale);
+    p.beginPath();
+    p.moveTo(-tile / 2, tile / 2);
+    p.lineTo(tile / 2, -tile / 2);
+    p.moveTo(0, tile);
+    p.lineTo(tile, 0);
+    p.moveTo(tile / 2, tile * 1.5);
+    p.lineTo(tile * 1.5, tile / 2);
+    p.stroke();
+  } else if (pattern === 'crosshatch' || pattern === 'double_ring') {
+    p.lineWidth = Math.max(1.2, (pattern === 'double_ring' ? 1.85 : 1.45) * unitScale);
+    p.beginPath();
+    p.moveTo(0, tile);
+    p.lineTo(tile, 0);
+    p.moveTo(0, 0);
+    p.lineTo(tile, tile);
+    p.stroke();
+  } else if (pattern === 'grid') {
+    p.lineWidth = Math.max(1.1, 1.4 * unitScale);
+    p.beginPath();
+    p.moveTo(0, tile * 0.5);
+    p.lineTo(tile, tile * 0.5);
+    p.moveTo(tile * 0.5, 0);
+    p.lineTo(tile * 0.5, tile);
+    p.stroke();
+  }
+
+  return ctx.createPattern(c, 'repeat');
+}
+
+function getPrefectureFillInfo(
   prefCode: string,
   doc: MapRenderDocument,
-): string {
+  palette: AccessibleMapColors,
+): { fill: string; pattern: ScalePatternType; patternInk: string } {
   if (doc.mode === 'eew') {
     if (!doc.eew.isCancelled && doc.eew.warningPrefCodes.includes(prefCode)) {
-      return MAP_BASE_COLORS.eewWarningFill;
+      return {
+        fill: palette.eewWarningFill,
+        pattern: palette.useIntensityPatterns ? 'crosshatch' : 'none',
+        patternInk: palette.eewWarningFg,
+      };
     }
-    return MAP_BASE_COLORS.landUncolored;
+    return { fill: palette.landUncolored, pattern: 'none', patternInk: '#090D16' };
   }
 
   // 'observed' or 'combined' base fill: observed max intensity per prefecture
   const scale = doc.observed.prefMaxScale[prefCode];
   if (scale !== undefined) {
-    return getIntensityMapColor(scale) ?? MAP_BASE_COLORS.landUncolored;
+    const st = palette.intensities[scale];
+    if (st) {
+      return {
+        fill: st.fill,
+        pattern: palette.useIntensityPatterns ? st.pattern : 'none',
+        patternInk: st.text,
+      };
+    }
   }
-  return MAP_BASE_COLORS.landUncolored;
+  return { fill: palette.landUncolored, pattern: 'none', patternInk: '#090D16' };
 }
 
 function shouldDrawEewOverlay(prefCode: string, doc: MapRenderDocument): boolean {
@@ -267,6 +339,7 @@ function drawEpicenterMarker(
   cx: number,
   cy: number,
   unit: number,
+  palette: AccessibleMapColors,
 ): void {
   const arm = Math.max(7, 10.5 * unit);
   const ringR = Math.max(12, 18 * unit);
@@ -275,37 +348,37 @@ function drawEpicenterMarker(
   // Outer translucent shock ring
   ctx.beginPath();
   ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
   ctx.fill();
-  ctx.lineWidth = Math.max(1.5, 2.1 * unit);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = Math.max(1.8, 2.3 * unit);
+  ctx.strokeStyle = palette.epicenterHalo;
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(cx, cy, ringR * 0.62, 0, Math.PI * 2);
-  ctx.lineWidth = Math.max(1.2, 1.6 * unit);
-  ctx.strokeStyle = '#FF3B30';
+  ctx.lineWidth = Math.max(1.4, 1.8 * unit);
+  ctx.strokeStyle = palette.epicenterCore;
   ctx.stroke();
 
-  // White halo behind X crosshair
+  // High-contrast halo behind X crosshair
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(cx - arm, cy - arm);
   ctx.lineTo(cx + arm, cy + arm);
   ctx.moveTo(cx + arm, cy - arm);
   ctx.lineTo(cx - arm, cy + arm);
-  ctx.lineWidth = Math.max(4.5, 6.2 * unit);
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(4.8, 6.4 * unit);
+  ctx.strokeStyle = palette.epicenterHalo;
   ctx.stroke();
 
-  // Crisp crimson X core
+  // Crisp X core
   ctx.beginPath();
   ctx.moveTo(cx - arm, cy - arm);
   ctx.lineTo(cx + arm, cy + arm);
   ctx.moveTo(cx + arm, cy - arm);
   ctx.lineTo(cx - arm, cy + arm);
-  ctx.lineWidth = Math.max(2.4, 3.4 * unit);
-  ctx.strokeStyle = '#DC2626';
+  ctx.lineWidth = Math.max(2.5, 3.5 * unit);
+  ctx.strokeStyle = palette.epicenterCore;
   ctx.stroke();
   ctx.restore();
 }
@@ -323,6 +396,7 @@ function renderMapViewport(
   effLang: AppLanguage,
   unit: number,
   hatchPattern: CanvasPattern | null,
+  palette: AccessibleMapColors,
   isInset: boolean,
   isZoomed: boolean = false,
 ): void {
@@ -331,15 +405,38 @@ function renderMapViewport(
   ctx.rect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
   ctx.clip();
 
-  // 1. Fill all 47 prefectures cleanly by real polygon geometry
+  const scalePatternCache = new Map<string, CanvasPattern | null>();
+  const getCachedPattern = (pat: ScalePatternType, ink: string): CanvasPattern | null => {
+    if (pat === 'none') return null;
+    const key = `${pat}:${ink}`;
+    if (scalePatternCache.has(key)) return scalePatternCache.get(key) ?? null;
+    const created = createScaleCanvasPattern(ctx, pat, ink, unit);
+    scalePatternCache.set(key, created);
+    return created;
+  };
+
+  // 1. Fill all 47 prefectures cleanly by real polygon geometry (+ non-color hatching when enabled)
   for (const pref of geom.prefectures) {
-    const fill = getPrefectureFillColor(pref.id, doc);
+    const info = getPrefectureFillInfo(pref.id, doc, palette);
     ctx.beginPath();
     tracePolygons(ctx, pref.polygons, vt);
-    ctx.fillStyle = fill;
+    ctx.fillStyle = info.fill;
     ctx.fill();
 
-    // 2. Combined mode: red diagonal hatch + bold red outline for official EEW warning regions
+    if (info.pattern !== 'none') {
+      const pOverlay = getCachedPattern(info.pattern, info.patternInk);
+      if (pOverlay) {
+        ctx.save();
+        ctx.beginPath();
+        tracePolygons(ctx, pref.polygons, vt);
+        ctx.clip();
+        ctx.fillStyle = pOverlay;
+        ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
+        ctx.restore();
+      }
+    }
+
+    // 2. Combined mode: diagonal hatch + bold outline for official EEW warning regions
     if (shouldDrawEewOverlay(pref.id, doc)) {
       if (hatchPattern) {
         ctx.save();
@@ -352,8 +449,8 @@ function renderMapViewport(
       }
       ctx.beginPath();
       tracePolygons(ctx, pref.polygons, vt);
-      ctx.strokeStyle = MAP_BASE_COLORS.eewWarningFill;
-      ctx.lineWidth = Math.max(1.5, (isInset ? 1.8 : 2.3) * unit);
+      ctx.strokeStyle = palette.eewWarningStroke;
+      ctx.lineWidth = Math.max(1.7, (isInset ? 2.0 : 2.6) * unit);
       ctx.lineJoin = 'round';
       ctx.stroke();
     }
@@ -365,14 +462,14 @@ function renderMapViewport(
 
   ctx.beginPath();
   traceLines(ctx, geom.outerCoastLines, vt);
-  ctx.strokeStyle = MAP_BASE_COLORS.coastlineStroke;
-  ctx.lineWidth = Math.max(0.85, (isInset ? 0.95 : 1.15) * unit);
+  ctx.strokeStyle = palette.coastlineStroke;
+  ctx.lineWidth = Math.max(0.95, (isInset ? 1.05 : 1.25) * unit);
   ctx.stroke();
 
   ctx.beginPath();
   traceLines(ctx, geom.internalBorderLines, vt);
-  ctx.strokeStyle = MAP_BASE_COLORS.prefectureBorder;
-  ctx.lineWidth = Math.max(0.95, (isInset ? 1.0 : 1.3) * unit);
+  ctx.strokeStyle = palette.prefectureBorder;
+  ctx.lineWidth = Math.max(1.0, (isInset ? 1.05 : 1.35) * unit);
   ctx.stroke();
 
   // 4. Optional Prefecture Name Labels
@@ -397,7 +494,7 @@ function renderMapViewport(
       }
       const label = getPrefectureLabel(meta.code, effLang);
       ctx.lineWidth = Math.max(2.6, 3.1 * unit);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.94)';
       ctx.strokeText(label, sx, sy);
       ctx.fillStyle = '#F8FAFC';
       ctx.fillText(label, sx, sy);
@@ -410,7 +507,7 @@ function renderMapViewport(
     (doc.mode === 'observed' || doc.mode === 'combined') &&
     doc.detailedPoints.length > 0
   ) {
-    drawDetailedIntensityMarkers(ctx, vt, doc, settings, unit, isInset, isZoomed);
+    drawDetailedIntensityMarkers(ctx, vt, doc, settings, unit, palette, isInset, isZoomed);
   }
 
   // 5. Official Epicenter Marker (ONLY if valid lat/lon exists & enabled — always drawn on top)
@@ -422,7 +519,7 @@ function renderMapViewport(
     if (projected && pointInBounds(projected, vt.sourceBounds)) {
       const ex = projected[0] * vt.scale + vt.offsetX;
       const ey = projected[1] * vt.scale + vt.offsetY;
-      drawEpicenterMarker(ctx, ex, ey, unit);
+      drawEpicenterMarker(ctx, ex, ey, unit, palette);
     }
   }
 
@@ -460,6 +557,7 @@ function drawDetailedIntensityMarkers(
   doc: MapRenderDocument,
   settings: MapGeneratorSettings,
   unit: number,
+  palette: AccessibleMapColors,
   isInset: boolean,
   isZoomed: boolean,
 ): void {
@@ -479,51 +577,45 @@ function drawDetailedIntensityMarkers(
   });
 
   // Tier 2: Dense color-coded micro-dots underneath numbered badges
-  const dotStrokeW = Math.max(1.0, 1.25 * unit);
+  const dotStrokeW = Math.max(1.0, 1.3 * unit);
   for (const m of dots) {
-    const fill = INTENSITY_COLOR_MAP[m.point.scale];
-    if (!fill) continue;
+    const st = palette.intensities[m.point.scale];
+    if (!st) continue;
     ctx.beginPath();
     ctx.arc(m.screenX, m.screenY, m.size, 0, Math.PI * 2);
-    ctx.fillStyle = fill;
+    ctx.fillStyle = st.fill;
     ctx.fill();
     ctx.lineWidth = dotStrokeW;
-    ctx.strokeStyle = 'rgba(9, 13, 24, 0.92)';
+    ctx.strokeStyle = 'rgba(9, 13, 24, 0.94)';
     ctx.stroke();
   }
 
-  // Tier 1: Crisp broadcast-style numbered intensity badges on top (never overlapping)
-  const borderW = Math.max(1.4, 1.8 * unit);
+  // Tier 1: Crisp broadcast-style numbered intensity badges on top (never overlapping, WCAG AA text)
+  const borderW = Math.max(1.4, 1.9 * unit);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   for (const m of badges) {
-    const fill = INTENSITY_COLOR_MAP[m.point.scale];
-    if (!fill) continue;
+    const st = palette.intensities[m.point.scale];
+    if (!st) continue;
     const s = m.size;
     const half = s / 2;
     const bx = m.screenX - half;
     const by = m.screenY - half;
     const r = Math.max(2.2, s * 0.24);
 
-    // Subtle crisp dark outline so badge pops clearly even over matching prefecture fill
     drawRoundedRect(ctx, bx, by, s, s, r);
-    ctx.fillStyle = fill;
+    ctx.fillStyle = st.fill;
     ctx.fill();
     ctx.lineWidth = borderW;
-    ctx.strokeStyle = 'rgba(9, 13, 24, 0.94)';
+    ctx.strokeStyle = st.text === '#FFFFFF' ? '#FFFFFF' : '#090D16';
     ctx.stroke();
 
     const text = getCompactBadgeDigit(m.point.scale);
-    const darkInk =
-      m.point.scale === 10 ||
-      m.point.scale === 30 ||
-      m.point.scale === 40 ||
-      m.point.scale === 45;
     const isTwoChar = text.length > 1;
     const fontPx = Math.max(8, Math.round(s * (isTwoChar ? 0.54 : 0.68)));
     ctx.font = `900 ${fontPx}px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
-    ctx.fillStyle = darkInk ? '#0B1220' : '#FFFFFF';
+    ctx.fillStyle = st.text;
     ctx.fillText(text, m.screenX, m.screenY + 0.5);
   }
 }
@@ -537,19 +629,20 @@ function drawInsetFrame(
   label: string,
   oceanColor: string,
   unit: number,
+  palette: AccessibleMapColors,
 ): void {
   const lightBg = isLightHex(oceanColor);
   ctx.save();
   drawRoundedRect(ctx, x, y, w, h, Math.max(6, 8 * unit));
-  ctx.fillStyle = lightBg ? 'rgba(15, 23, 42, 0.08)' : 'rgba(18, 22, 48, 0.42)';
+  ctx.fillStyle = lightBg ? 'rgba(15, 23, 42, 0.08)' : 'rgba(18, 22, 48, 0.45)';
   ctx.fill();
-  ctx.lineWidth = Math.max(1.2, 1.5 * unit);
-  ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.35)' : MAP_BASE_COLORS.insetFrameBorder;
+  ctx.lineWidth = Math.max(1.3, 1.6 * unit);
+  ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.45)' : palette.insetFrameBorder;
   ctx.stroke();
 
   const fontSize = Math.max(9.5, Math.round(11 * unit));
   ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-  ctx.fillStyle = lightBg ? '#1E293B' : 'rgba(241, 245, 249, 0.92)';
+  ctx.fillStyle = lightBg ? '#0F172A' : '#F8FAFC';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillText(label, x + 8 * unit, y + 6 * unit);
@@ -567,9 +660,14 @@ function drawMapStageWithInsets(
   settings: MapGeneratorSettings,
   effLang: AppLanguage,
   unit: number,
+  palette: AccessibleMapColors,
+  oceanColor: string,
 ): void {
   const copy = getMapImageCopy(effLang);
-  const hatchPattern = doc.mode === 'combined' ? createDiagonalHatchPattern(ctx, unit) : null;
+  const hatchPattern =
+    doc.mode === 'combined'
+      ? createDiagonalHatchPattern(ctx, unit, palette.eewHatchColor)
+      : null;
 
   const useAutoZoom =
     settings.mapFraming === 'auto_zoom' &&
@@ -578,7 +676,7 @@ function drawMapStageWithInsets(
   if (useAutoZoom) {
     const zoomBounds = computeAutoZoomBounds(doc.detailedPoints, doc.epicenter, MAIN_MAP_BOUNDS);
     const zoomVt = createFitTransform(stageX, stageY, stageW, stageH, zoomBounds, 0.03);
-    renderMapViewport(ctx, geom, zoomVt, doc, settings, effLang, unit, hatchPattern, false, true);
+    renderMapViewport(ctx, geom, zoomVt, doc, settings, effLang, unit, hatchPattern, palette, false, true);
 
     // Overview Mini-Map in top-left corner showing zoomed region box across Japan
     const ovW = Math.max(110, Math.min(stageW * 0.24, stageH * 0.27));
@@ -593,7 +691,7 @@ function drawMapStageWithInsets(
         : effLang === 'ko'
         ? '일본 전역 위치'
         : '全国位置図';
-    drawInsetFrame(ctx, ovX, ovY, ovW, ovH, ovLabel, settings.backgroundColor, unit);
+    drawInsetFrame(ctx, ovX, ovY, ovW, ovH, ovLabel, oceanColor, unit, palette);
 
     const ovVt = createFitTransform(
       ovX + 4 * unit,
@@ -603,7 +701,6 @@ function drawMapStageWithInsets(
       MAIN_MAP_BOUNDS,
       0.04,
     );
-    // Draw overview polygons cleanly without cluttering with duplicate detailed markers
     renderMapViewport(
       ctx,
       geom,
@@ -613,6 +710,7 @@ function drawMapStageWithInsets(
       effLang,
       unit * 0.65,
       hatchPattern,
+      palette,
       true,
       false,
     );
@@ -626,10 +724,10 @@ function drawMapStageWithInsets(
     const ry = zoomBounds.minY * ovVt.scale + ovVt.offsetY;
     const rw = (zoomBounds.maxX - zoomBounds.minX) * ovVt.scale;
     const rh = (zoomBounds.maxY - zoomBounds.minY) * ovVt.scale;
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.fillRect(rx, ry, rw, rh);
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = Math.max(1.5, 2 * unit);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(1.6, 2.2 * unit);
     ctx.strokeRect(rx, ry, rw, rh);
     ctx.restore();
     return;
@@ -637,14 +735,14 @@ function drawMapStageWithInsets(
 
   // Standard Nationwide Map (1:1 aspect ratio strictly preserved)
   const mainVt = createFitTransform(stageX, stageY, stageW, stageH, MAIN_MAP_BOUNDS, 0.03);
-  renderMapViewport(ctx, geom, mainVt, doc, settings, effLang, unit, hatchPattern, false, false);
+  renderMapViewport(ctx, geom, mainVt, doc, settings, effLang, unit, hatchPattern, palette, false, false);
 
   // Auxiliary Inset 1: Okinawa & Nansei Islands (top-left ocean space)
   const okiW = Math.max(115, Math.min(stageW * 0.31, stageH * 0.36));
   const okiH = okiW * 0.64;
   const okiX = stageX + 12 * unit;
   const okiY = stageY + 12 * unit;
-  drawInsetFrame(ctx, okiX, okiY, okiW, okiH, copy.insetOkinawa, settings.backgroundColor, unit);
+  drawInsetFrame(ctx, okiX, okiY, okiW, okiH, copy.insetOkinawa, oceanColor, unit, palette);
   const okiVt = createFitTransform(
     okiX + 4 * unit,
     okiY + 20 * unit,
@@ -653,14 +751,14 @@ function drawMapStageWithInsets(
     OKINAWA_INSET_BOUNDS,
     0.05,
   );
-  renderMapViewport(ctx, geom, okiVt, doc, settings, effLang, unit * 0.9, hatchPattern, true, false);
+  renderMapViewport(ctx, geom, okiVt, doc, settings, effLang, unit * 0.9, hatchPattern, palette, true, false);
 
   // Auxiliary Inset 2: Ogasawara Islands (bottom-right ocean space)
   const ogaW = Math.max(76, Math.min(stageW * 0.16, stageH * 0.2));
   const ogaH = ogaW * 1.18;
   const ogaX = stageX + stageW - ogaW - 12 * unit;
   const ogaY = stageY + stageH - ogaH - 12 * unit;
-  drawInsetFrame(ctx, ogaX, ogaY, ogaW, ogaH, copy.insetOgasawara, settings.backgroundColor, unit);
+  drawInsetFrame(ctx, ogaX, ogaY, ogaW, ogaH, copy.insetOgasawara, oceanColor, unit, palette);
   const ogaVt = createFitTransform(
     ogaX + 4 * unit,
     ogaY + 20 * unit,
@@ -669,16 +767,21 @@ function drawMapStageWithInsets(
     OGASAWARA_INSET_BOUNDS,
     0.06,
   );
-  renderMapViewport(ctx, geom, ogaVt, doc, settings, effLang, unit * 0.85, hatchPattern, true, false);
+  renderMapViewport(ctx, geom, ogaVt, doc, settings, effLang, unit * 0.85, hatchPattern, palette, true, false);
 }
 
-function getHeroScaleColor(scale: number | null, isEew: boolean): { bg: string; fg: string } {
+function getHeroScaleColor(
+  scale: number | null,
+  isEew: boolean,
+  palette: AccessibleMapColors,
+): { bg: string; fg: string; border: string } {
   if (scale !== null) {
-    const bg = getIntensityMapColor(scale) ?? '#64748B';
-    const fg = scale === 30 || scale === 40 || scale === 45 || scale === 10 ? '#0F172A' : '#FFFFFF';
-    return { bg, fg };
+    const st = palette.intensities[scale];
+    if (st) return { bg: st.fill, fg: st.text, border: st.border };
   }
-  return isEew ? { bg: MAP_BASE_COLORS.eewWarningFill, fg: '#FFFFFF' } : { bg: '#475569', fg: '#F8FAFC' };
+  return isEew
+    ? { bg: palette.eewWarningFill, fg: palette.eewWarningFg, border: palette.eewWarningStroke }
+    : { bg: '#334155', fg: '#FFFFFF', border: '#94A3B8' };
 }
 
 function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
@@ -725,19 +828,34 @@ function drawLegendStrip(
   effLang: AppLanguage,
   unit: number,
   compact: boolean,
+  palette: AccessibleMapColors,
+  paletteLabel: string,
 ): number {
   const copy = getMapImageCopy(effLang);
   let curY = y;
 
   const titleSize = Math.max(10, Math.round((compact ? 11 : 12) * unit));
   ctx.font = `700 ${titleSize}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-  ctx.fillStyle = '#CBD5E1';
+  ctx.fillStyle = '#E2E8F0';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
 
+  const palettePrefix =
+    effLang === 'en'
+      ? 'Palette'
+      : effLang === 'zh'
+      ? '配色'
+      : effLang === 'ko'
+      ? '배색'
+      : '使用配色';
+
   const showIntensitySwatches = doc.mode === 'observed' || doc.mode === 'combined';
   if (showIntensitySwatches) {
-    ctx.fillText(copy.legendObservedTitle, x, curY);
+    ctx.fillText(truncateText(ctx, copy.legendObservedTitle, w * 0.58), x, curY);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillText(truncateText(ctx, `${palettePrefix}: ${paletteLabel}`, w * 0.42), x + w, curY);
+    ctx.textAlign = 'left';
     curY += titleSize + 6 * unit;
 
     const gap = Math.max(3, 4 * unit);
@@ -748,19 +866,38 @@ function drawLegendStrip(
     for (let i = 0; i < VALID_INTENSITY_SCALES.length; i++) {
       const sc = VALID_INTENSITY_SCALES[i];
       const bx = x + i * (itemW + gap);
-      const color = INTENSITY_COLOR_MAP[sc];
+      const st = palette.intensities[sc];
       drawRoundedRect(ctx, bx, curY, itemW, itemH, Math.max(3, 4 * unit));
-      ctx.fillStyle = color;
+      ctx.fillStyle = st.fill;
       ctx.fill();
 
-      const darkText = sc === 10 || sc === 30 || sc === 40 || sc === 45;
-      ctx.fillStyle = darkText ? '#0F172A' : '#FFFFFF';
+      if (palette.useIntensityPatterns && st.pattern !== 'none') {
+        const pat = createScaleCanvasPattern(ctx, st.pattern, st.text, Math.max(0.75, unit * 0.85));
+        if (pat) {
+          ctx.save();
+          drawRoundedRect(ctx, bx, curY, itemW, itemH, Math.max(3, 4 * unit));
+          ctx.clip();
+          ctx.fillStyle = pat;
+          ctx.fillRect(bx, curY, itemW, itemH);
+          ctx.restore();
+        }
+      }
+
+      drawRoundedRect(ctx, bx, curY, itemW, itemH, Math.max(3, 4 * unit));
+      ctx.strokeStyle = st.border;
+      ctx.lineWidth = Math.max(1, 1.2 * unit);
+      ctx.stroke();
+
+      ctx.fillStyle = st.text;
       ctx.font = `800 ${Math.max(9.5, Math.round((compact ? 10.5 : 12) * unit))}px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(copy.scaleShort(sc), bx + itemW / 2, curY + itemH / 2 + 0.5);
     }
     curY += itemH + 8 * unit;
+  } else {
+    ctx.fillText(truncateText(ctx, `${palettePrefix}: ${paletteLabel}`, w), x, curY);
+    curY += titleSize + 6 * unit;
   }
 
   // Secondary legend items: EEW warning swatch + Epicenter icon
@@ -777,12 +914,15 @@ function drawLegendStrip(
     const sh = Math.max(12, 14 * unit);
     drawRoundedRect(ctx, cursorX, rowCenterY - sh / 2, sw, sh, 3 * unit);
     if (doc.mode === 'eew') {
-      ctx.fillStyle = MAP_BASE_COLORS.eewWarningFill;
+      ctx.fillStyle = palette.eewWarningFill;
       ctx.fill();
+      ctx.strokeStyle = palette.eewWarningStroke;
+      ctx.lineWidth = Math.max(1.2, 1.5 * unit);
+      ctx.stroke();
     } else {
       ctx.fillStyle = '#334155';
       ctx.fill();
-      ctx.strokeStyle = MAP_BASE_COLORS.eewWarningFill;
+      ctx.strokeStyle = palette.eewWarningStroke;
       ctx.lineWidth = Math.max(1.5, 2 * unit);
       ctx.stroke();
       ctx.beginPath();
@@ -791,7 +931,7 @@ function drawLegendStrip(
       ctx.stroke();
     }
     cursorX += sw + 6 * unit;
-    ctx.fillStyle = '#FCA5A5';
+    ctx.fillStyle = '#F8FAFC';
     const eewLbl = doc.mode === 'combined' ? copy.legendCombinedHatchLabel : copy.legendEewLabel;
     ctx.fillText(eewLbl, cursorX, rowCenterY);
     cursorX += ctx.measureText(eewLbl).width + 16 * unit;
@@ -800,7 +940,7 @@ function drawLegendStrip(
   // Epicenter legend symbol
   const crossR = Math.max(4.5, 5.5 * unit);
   ctx.save();
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.strokeStyle = palette.epicenterHalo;
   ctx.lineWidth = Math.max(3, 3.6 * unit);
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -809,7 +949,7 @@ function drawLegendStrip(
   ctx.moveTo(cursorX + 2 + crossR * 2, rowCenterY - crossR);
   ctx.lineTo(cursorX + 2, rowCenterY + crossR);
   ctx.stroke();
-  ctx.strokeStyle = '#EF4444';
+  ctx.strokeStyle = palette.epicenterCore;
   ctx.lineWidth = Math.max(1.6, 2.2 * unit);
   ctx.stroke();
   ctx.restore();
@@ -884,18 +1024,30 @@ export interface RenderMapOptions {
   doc: MapRenderDocument;
   settings: MapGeneratorSettings;
   appLang: AppLanguage;
+  colorVisionMode?: ColorVisionMode;
   generatedAt?: Date;
 }
 
 /**
  * Synchronous vector-to-Canvas renderer supporting 720x720 up to 3840x2160 (4K)
- * with zero external image fetches (100% CORS-safe).
+ * with zero external image fetches (100% CORS-safe) and full color-vision accessibility.
  */
 export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
   const { canvas, doc, settings, appLang } = options;
+  const colorVisionMode: ColorVisionMode = options.colorVisionMode ?? 'standard';
+  const palette = getAccessibleMapPalette(colorVisionMode);
   const generatedAt = options.generatedAt ?? new Date();
   const effLang = resolveEffectiveImageLanguage(settings, appLang);
   const copy = getMapImageCopy(effLang);
+  const paletteLabel = getColorVisionOption(colorVisionMode).mapDisclosure[effLang];
+  const palettePrefix =
+    effLang === 'en'
+      ? 'Palette'
+      : effLang === 'zh'
+      ? '配色'
+      : effLang === 'ko'
+      ? '배색'
+      : '使用配色';
   const { width, height } = resolveOutputDimensions(settings);
 
   if (canvas.width !== width) canvas.width = width;
@@ -909,8 +1061,12 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
   const unit = minDim / 1080; // baseline typography & stroke scale anchored to 1080px
   const pad = Math.round(settings.paddingPx * unit);
 
-  // Fill background ocean / canvas color
-  ctx.fillStyle = settings.backgroundColor || MAP_BASE_COLORS.ocean;
+  // Fill background ocean / canvas color (adapt default ocean to active color vision palette)
+  const useCustomBg =
+    Boolean(settings.backgroundColor) &&
+    settings.backgroundColor.toUpperCase() !== MAP_BASE_COLORS.ocean.toUpperCase();
+  const effectiveOcean = useCustomBg ? settings.backgroundColor : palette.ocean;
+  ctx.fillStyle = effectiveOcean;
   ctx.fillRect(0, 0, width, height);
 
   const isLandscape = width / height >= 1.25;
@@ -928,12 +1084,16 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
       : copy.noIntensityData;
   const activeScaleLabel =
     doc.mode === 'eew' ? copy.fieldPredictedMax : copy.fieldMaxObserved;
-  const heroColor = getHeroScaleColor(doc.isCancelled ? null : activeScaleVal, doc.mode === 'eew');
+  const heroColor = getHeroScaleColor(
+    doc.isCancelled ? null : activeScaleVal,
+    doc.mode === 'eew',
+    palette,
+  );
 
   // --- MODE A: MAP ONLY OUTPUT ---
   if (settings.layoutMode === 'map_only') {
     const topBarH = doc.isTraining ? Math.round(44 * unit) : 0;
-    const footerH = Math.round((settings.showLegend ? 112 : 52) * unit);
+    const footerH = Math.round((settings.showLegend ? 116 : 56) * unit);
 
     if (doc.isTraining) {
       ctx.fillStyle = '#B45309';
@@ -956,18 +1116,31 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
       settings,
       effLang,
       unit,
+      palette,
+      effectiveOcean,
     );
 
-    // Compact reliability footer bar (keeps info type, source, issued time & non-official note per Section 09 & 14)
+    // Compact reliability footer bar (keeps info type, source, palette disclosure & non-official note)
     const fY = height - footerH;
-    ctx.fillStyle = 'rgba(9, 13, 24, 0.88)';
+    ctx.fillStyle = 'rgba(9, 13, 24, 0.92)';
     ctx.fillRect(0, fY, width, footerH);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.fillRect(0, fY, width, Math.max(1, unit));
 
     let curY = fY + 10 * unit;
     if (settings.showLegend) {
-      curY = drawLegendStrip(ctx, Math.max(16 * unit, pad), curY, width - Math.max(32 * unit, pad * 2), doc, effLang, unit * 0.9, true);
+      curY = drawLegendStrip(
+        ctx,
+        Math.max(16 * unit, pad),
+        curY,
+        width - Math.max(32 * unit, pad * 2),
+        doc,
+        effLang,
+        unit * 0.9,
+        true,
+        palette,
+        paletteLabel,
+      );
       curY += 4 * unit;
     }
 
@@ -979,6 +1152,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     const metaParts = [
       settings.showLogo ? 'NEiN' : null,
       getModeTitle(doc, effLang),
+      `${palettePrefix}: ${paletteLabel}`,
       doc.issuedTimeText ? `${copy.fieldIssuedTime}: ${doc.issuedTimeText}` : null,
       `${copy.sourcePrefix}: ${doc.sourceText}`,
     ].filter(Boolean);
@@ -989,7 +1163,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     );
 
     ctx.font = `500 ${Math.max(9.5, Math.round(10 * unit))}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-    ctx.fillStyle = '#94A3B8';
+    ctx.fillStyle = '#CBD5E1';
     const bottomRight = [
       settings.showOfficialUrl ? NEIN_OFFICIAL_URL : null,
       settings.showWatermark ? copy.watermarkText : null,
@@ -1036,12 +1210,14 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
       settings,
       effLang,
       unit,
+      palette,
+      effectiveOcean,
     );
 
     // Right: Broadcast Info Panel
-    ctx.fillStyle = 'rgba(10, 15, 29, 0.92)';
+    ctx.fillStyle = 'rgba(10, 15, 29, 0.94)';
     ctx.fillRect(panelX, trainingH, panelW, height - trainingH);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.32)';
     ctx.fillRect(panelX, trainingH, Math.max(1.5, 2 * unit), height - trainingH);
 
     const pPad = Math.round(28 * unit);
@@ -1063,15 +1239,15 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     if (doc.isCancelled) {
       drawStatusPill(ctx, badgeX, y + 5 * unit, copy.statusCancelled, '#475569', '#F8FAFC', unit);
     } else if (doc.isCorrected) {
-      drawStatusPill(ctx, badgeX, y + 5 * unit, copy.statusCorrected, '#D97706', '#0F172A', unit);
+      drawStatusPill(ctx, badgeX, y + 5 * unit, copy.statusCorrected, '#D97706', '#090D16', unit);
     } else if (doc.mode === 'eew' || doc.mode === 'combined') {
       drawStatusPill(
         ctx,
         badgeX,
         y + 5 * unit,
         copy.statusActiveWarning,
-        MAP_BASE_COLORS.eewWarningFill,
-        '#FFFFFF',
+        palette.eewWarningFill,
+        palette.eewWarningFg,
         unit,
       );
     }
@@ -1211,7 +1387,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     // Legend
     if (settings.showLegend) {
       y += Math.round(8 * unit);
-      drawLegendStrip(ctx, pX, y, pW, doc, effLang, unit * 1.12, false);
+      drawLegendStrip(ctx, pX, y, pW, doc, effLang, unit * 1.12, false, palette, paletteLabel);
     }
 
     // Bottom Reliability & Attribution Block anchored to bottom of panel
@@ -1222,7 +1398,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
 
     if (settings.showWatermark || settings.showOfficialUrl) {
       ctx.font = `700 ${footerFont}px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = '#CBD5E1';
       const line = [
         settings.showOfficialUrl ? NEIN_OFFICIAL_URL : null,
         settings.showWatermark ? copy.watermarkText : null,
@@ -1234,11 +1410,11 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     }
 
     ctx.font = `500 ${Math.round(12.5 * unit)}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-    ctx.fillStyle = '#CBD5E1';
+    ctx.fillStyle = '#E2E8F0';
     ctx.fillText(truncateText(ctx, copy.disclaimerLine, pW), pX, fy);
     fy -= Math.round(22 * unit);
 
-    ctx.fillStyle = '#94A3B8';
+    ctx.fillStyle = '#CBD5E1';
     ctx.fillText(
       truncateText(
         ctx,
@@ -1252,7 +1428,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
 
     ctx.font = `500 ${Math.round(12.5 * unit)}px "JetBrains Mono", "Noto Sans JP", sans-serif`;
     ctx.fillText(
-      truncateText(ctx, `${copy.generatedAtPrefix}: ${generatedTimeStr}`, pW),
+      truncateText(ctx, `${palettePrefix}: ${paletteLabel} · ${copy.generatedAtPrefix}: ${generatedTimeStr}`, pW),
       pX,
       fy,
     );
@@ -1315,8 +1491,8 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
       ? '#475569'
       : doc.isCorrected
       ? '#D97706'
-      : MAP_BASE_COLORS.eewWarningFill;
-    const statusFg = doc.isCorrected ? '#0F172A' : '#FFFFFF';
+      : palette.eewWarningFill;
+    const statusFg = doc.isCorrected ? '#090D16' : palette.eewWarningFg;
     ctx.font = `800 ${Math.max(10, Math.round(11 * unit))}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
     const estW = ctx.measureText(statusLabel).width + 18 * unit;
     drawStatusPill(ctx, width - hPad - estW, hy + 4 * unit, statusLabel, statusBg, statusFg, unit);
@@ -1329,6 +1505,9 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
   drawRoundedRect(ctx, hPad, hy, badgeW, badgeH, 10 * unit);
   ctx.fillStyle = heroColor.bg;
   ctx.fill();
+  ctx.strokeStyle = heroColor.border;
+  ctx.lineWidth = Math.max(1.2, 1.5 * unit);
+  ctx.stroke();
 
   ctx.fillStyle = heroColor.fg;
   drawFittedCenteredText(
@@ -1403,29 +1582,31 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
     settings,
     effLang,
     unit,
+    palette,
+    effectiveOcean,
   );
 
   // Bottom Legend + Attribution Footer
   const fY = height - footerH;
-  ctx.fillStyle = 'rgba(10, 15, 29, 0.92)';
+  ctx.fillStyle = 'rgba(10, 15, 29, 0.94)';
   ctx.fillRect(0, fY, width, footerH);
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
   ctx.fillRect(0, fY, width, Math.max(1, unit));
 
   let fy = fY + Math.round(14 * unit);
   if (settings.showLegend) {
-    fy = drawLegendStrip(ctx, hPad, fy, innerW, doc, effLang, unit, false);
+    fy = drawLegendStrip(ctx, hPad, fy, innerW, doc, effLang, unit, false, palette, paletteLabel);
     fy += Math.round(8 * unit);
   }
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `600 ${Math.round(11.5 * unit)}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-  ctx.fillStyle = '#CBD5E1';
+  ctx.fillStyle = '#E2E8F0';
   ctx.fillText(
     truncateText(
       ctx,
-      `${copy.sourcePrefix}: ${doc.sourceText}  ·  ${copy.mapDataAttribution}  ·  ${copy.generatedAtPrefix}: ${generatedTimeStr}`,
+      `${palettePrefix}: ${paletteLabel}  ·  ${copy.sourcePrefix}: ${doc.sourceText}  ·  ${copy.mapDataAttribution}  ·  ${copy.generatedAtPrefix}: ${generatedTimeStr}`,
       innerW,
     ),
     hPad,
@@ -1434,7 +1615,7 @@ export function renderQuakeMapToCanvas(options: RenderMapOptions): void {
   fy += Math.round(19 * unit);
 
   ctx.font = `500 ${Math.round(11 * unit)}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
-  ctx.fillStyle = '#94A3B8';
+  ctx.fillStyle = '#CBD5E1';
   const rightFooter = [
     settings.showOfficialUrl ? NEIN_OFFICIAL_URL : null,
     settings.showWatermark ? copy.watermarkText : null,
@@ -1469,6 +1650,7 @@ export function renderQuakeMapToPngAsync(params: {
   doc: MapRenderDocument;
   settings: MapGeneratorSettings;
   appLang: AppLanguage;
+  colorVisionMode?: ColorVisionMode;
   lowPriority?: boolean;
 }): Promise<GeneratedMapPng> {
   return new Promise((resolve, reject) => {
@@ -1481,6 +1663,7 @@ export function renderQuakeMapToPngAsync(params: {
           doc: params.doc,
           settings: params.settings,
           appLang: params.appLang,
+          colorVisionMode: params.colorVisionMode ?? 'standard',
           generatedAt,
         });
         const { width, height } = canvas;

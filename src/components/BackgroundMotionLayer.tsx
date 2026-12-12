@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { MotionReductionMode } from '../utils/accessibilitySettings';
 import {
   type BackgroundMotionId,
   type ThemeMode,
@@ -8,6 +9,7 @@ import {
 interface BackgroundMotionLayerProps {
   motion: BackgroundMotionId;
   themeMode: ThemeMode;
+  motionMode?: MotionReductionMode;
 }
 
 interface SakuraPetal {
@@ -1398,7 +1400,11 @@ function GroundScenery({ motion, isDark }: { motion: BackgroundMotionId; isDark:
   return null;
 }
 
-export function BackgroundMotionLayer({ motion, themeMode }: BackgroundMotionLayerProps) {
+export function BackgroundMotionLayer({
+  motion,
+  themeMode,
+  motionMode = 'standard',
+}: BackgroundMotionLayerProps) {
   const effectiveMotion = resolveEffectiveBackgroundMotion(motion, themeMode);
   const isDark = themeMode === 'dark';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1410,14 +1416,17 @@ export function BackgroundMotionLayer({ motion, themeMode }: BackgroundMotionLay
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let prefersReducedMotion = false;
-    try {
-      prefersReducedMotion =
-        typeof window !== 'undefined' &&
-        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-    } catch {
-      prefersReducedMotion = false;
+    let prefersReducedMotion = motionMode === 'off';
+    if (!prefersReducedMotion) {
+      try {
+        prefersReducedMotion =
+          typeof window !== 'undefined' &&
+          Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      } catch {
+        prefersReducedMotion = false;
+      }
     }
+    const speedFactor = motionMode === 'reduced' ? 0.35 : 1;
 
     let width = Math.max(1, window.innerWidth || 1);
     let height = Math.max(1, window.innerHeight || 1);
@@ -1638,7 +1647,7 @@ export function BackgroundMotionLayer({ motion, themeMode }: BackgroundMotionLay
     };
 
     const renderFrame = (ts: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) * speedFactor;
       lastTs = ts;
 
       ctx.clearRect(0, 0, width, height);
@@ -1899,7 +1908,7 @@ export function BackgroundMotionLayer({ motion, themeMode }: BackgroundMotionLay
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [effectiveMotion, isDark]);
+  }, [effectiveMotion, isDark, motionMode]);
 
   if (effectiveMotion === 'off') {
     return null;

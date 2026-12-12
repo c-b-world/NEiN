@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EEW556, JMAQuake551, P2PQuakeRecord } from '../../types/quake';
+import type { ColorVisionMode } from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import {
   buildMapImageFilename,
@@ -35,6 +36,7 @@ interface QuakeMapQuickActionsProps {
   record: JMAQuake551 | EEW556;
   records: P2PQuakeRecord[];
   settings: MapGeneratorSettings;
+  colorVisionMode?: ColorVisionMode;
   onOpenGenerator: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
   compact?: boolean;
 }
@@ -117,6 +119,7 @@ export function QuakeMapQuickActions({
   record,
   records,
   settings,
+  colorVisionMode = 'standard',
   onOpenGenerator,
   compact = false,
 }: QuakeMapQuickActionsProps) {
@@ -172,8 +175,9 @@ export function QuakeMapQuickActions({
       doc: docRef.current,
       settings,
       appLang: lang,
+      colorVisionMode,
     });
-  }, [previewOpen, doc.fingerprint, settings, lang, effectiveImageLang]);
+  }, [previewOpen, doc.fingerprint, settings, lang, effectiveImageLang, colorVisionMode]);
 
   const handleCopyImage = async () => {
     if (busyAction !== 'idle') return;
@@ -184,6 +188,7 @@ export function QuakeMapQuickActions({
         doc,
         settings,
         appLang: lang,
+        colorVisionMode,
       });
       URL.revokeObjectURL(rendered.dataUrl);
       const result = await copyPngBlobToClipboard(rendered.blob);
@@ -208,6 +213,7 @@ export function QuakeMapQuickActions({
         doc,
         settings,
         appLang: lang,
+        colorVisionMode,
       });
       URL.revokeObjectURL(rendered.dataUrl);
       const filename = buildMapImageFilename({

@@ -13,8 +13,19 @@ import {
 import { useState } from 'react';
 import { formatP2PAreaLabel } from '../data/p2pAreaCodes';
 import type { P2PQuakeRecord, QuakeFilter, Userquake561 } from '../types/quake';
-import { formatDisplayYmd, formatJapaneseDateHeading } from '../utils/archiveApi';
+import {
+  formatDisplayYmd,
+  formatJapaneseDateHeading,
+  getJstTodayParts,
+} from '../utils/archiveApi';
 import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getAccessibleScaleStyle,
+  getPatternCssClass,
+} from '../utils/colorVision';
 import { type AppLanguage, getMessages } from '../utils/i18n';
 import {
   formatDepth,
@@ -27,6 +38,7 @@ import {
   getScalePresentation,
 } from '../utils/quakeParser';
 import { ArchiveCalendar } from './ArchiveCalendar';
+import { LiquidGlassDateDial, LiquidGlassDateField } from './LiquidGlassDateDial';
 
 const USERQUAKE_CORNER_COPY: Record<
   AppLanguage,
@@ -131,21 +143,41 @@ interface QuakeListProps {
   archiveDate: string | null;
   onSelectArchiveDate: (ymd: string) => void;
   onExitArchiveMode: () => void;
+  colorVisionMode?: ColorVisionMode;
 }
 
 const SCALE_VALUES = [0, 10, 20, 30, 40, 45, 50, 55, 60, 70];
 const MAGNITUDE_VALUES = ['', '3', '4', '5', '6', '7'];
 
-function ScaleSquare({ record, lang }: { record: P2PQuakeRecord; lang: AppLanguage }) {
+function ScaleSquare({
+  record,
+  lang,
+  colorVisionMode = 'standard',
+}: {
+  record: P2PQuakeRecord;
+  lang: AppLanguage;
+  colorVisionMode?: ColorVisionMode;
+}) {
+  const palette = getAccessibleMapPalette(colorVisionMode);
+
   if (record.code === 551) {
     const scale = getScalePresentation(record.earthquake.maxScale, lang);
+    const cv = getAccessibleScaleStyle(record.earthquake.maxScale, colorVisionMode);
     const caption = lang === 'en' ? 'Scale' : lang === 'ko' ? '진도' : '震度';
+    const patCls = palette.useIntensityPatterns && cv ? getPatternCssClass(cv.pattern) : '';
     return (
       <div
-        className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border ${scale.bgClass} ${scale.borderClass} ${scale.textClass}`}
+        className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border-2 ${patCls}`}
+        style={
+          cv
+            ? { backgroundColor: cv.fill, color: cv.text, borderColor: cv.border }
+            : undefined
+        }
       >
-        <span className="text-[9px] leading-none opacity-80">{caption}</span>
-        <span className="mt-0.5 font-mono text-sm font-bold leading-none tabular-nums">
+        <span className="text-[9px] font-bold leading-none opacity-90">
+          {cv ? `${cv.tierSymbol}${caption}` : caption}
+        </span>
+        <span className="mt-0.5 font-mono text-sm font-extrabold leading-none tabular-nums">
           {scale.short}
         </span>
       </div>
@@ -155,8 +187,8 @@ function ScaleSquare({ record, lang }: { record: P2PQuakeRecord; lang: AppLangua
   if (record.code === 556) {
     if (record.cancelled) {
       return (
-        <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-slate-600 bg-slate-800 text-slate-200">
-          <span className="text-[10px] font-semibold leading-tight">
+        <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border-2 border-slate-500 bg-slate-800 text-slate-100">
+          <span className="text-[10px] font-bold leading-tight">
             {lang === 'en' ? 'CXL' : lang === 'ko' ? '취소' : '取消'}
           </span>
         </div>
@@ -164,12 +196,17 @@ function ScaleSquare({ record, lang }: { record: P2PQuakeRecord; lang: AppLangua
     }
     const maxScale = getEEWMaxScale(record);
     const scale = maxScale > 0 ? getScalePresentation(maxScale, lang) : null;
+    const eew = getAccessibleAlertStyle('eew_warning', colorVisionMode);
+    const patCls = palette.useIntensityPatterns ? getPatternCssClass(eew.pattern) : '';
     return (
-      <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-red-600 bg-red-950 text-red-100">
-        <span className="text-[9px] font-semibold leading-none text-red-300">
-          {lang === 'en' ? 'EEW' : lang === 'ko' ? '경보' : '警報'}
+      <div
+        className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border-2 ${patCls}`}
+        style={{ backgroundColor: eew.bg, color: eew.fg, borderColor: eew.border }}
+      >
+        <span className="text-[9px] font-bold leading-none">
+          {eew.symbol}{lang === 'en' ? 'EEW' : lang === 'ko' ? '경보' : '警報'}
         </span>
-        <span className="mt-0.5 font-mono text-xs font-bold leading-none tabular-nums">
+        <span className="mt-0.5 font-mono text-xs font-extrabold leading-none tabular-nums">
           {scale ? scale.short : 'EEW'}
         </span>
       </div>
@@ -177,28 +214,38 @@ function ScaleSquare({ record, lang }: { record: P2PQuakeRecord; lang: AppLangua
   }
 
   if (record.code === 554) {
+    const adv = getAccessibleAlertStyle('advisory', colorVisionMode);
+    const patCls = palette.useIntensityPatterns ? getPatternCssClass(adv.pattern) : '';
     return (
-      <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-amber-700 bg-amber-950 text-amber-200">
-        <span className="text-[10px] font-semibold leading-tight">
-          {lang === 'en' ? 'DET' : lang === 'ko' ? '감지' : '検出'}
+      <div
+        className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border-2 ${patCls}`}
+        style={{ backgroundColor: adv.bg, color: adv.fg, borderColor: adv.border }}
+      >
+        <span className="text-[10px] font-bold leading-tight">
+          {adv.symbol}{lang === 'en' ? 'DET' : lang === 'ko' ? '감지' : '検出'}
         </span>
       </div>
     );
   }
 
   if (record.code === 552) {
+    const tsu = getAccessibleAlertStyle('special_warning', colorVisionMode);
+    const patCls = palette.useIntensityPatterns ? getPatternCssClass(tsu.pattern) : '';
     return (
-      <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-cyan-700 bg-cyan-950 text-cyan-200">
-        <span className="text-[10px] font-semibold leading-tight">
-          {lang === 'en' ? 'TSU' : lang === 'zh' ? '海啸' : lang === 'ko' ? '해일' : '津波'}
+      <div
+        className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border-2 ${patCls}`}
+        style={{ backgroundColor: tsu.bg, color: tsu.fg, borderColor: tsu.border }}
+      >
+        <span className="text-[10px] font-bold leading-tight">
+          {tsu.symbol}{lang === 'en' ? 'TSU' : lang === 'zh' ? '海啸' : lang === 'ko' ? '해일' : '津波'}
         </span>
       </div>
     );
   }
 
   return (
-    <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-[var(--nein-border)] bg-[var(--nein-sub)] text-slate-600 dark:text-slate-400">
-      <span className="text-[10px] font-medium leading-tight">
+    <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border border-[var(--nein-border)] bg-[var(--nein-sub)] text-slate-700 dark:text-slate-300">
+      <span className="text-[10px] font-semibold leading-tight">
         {lang === 'en' ? 'FELT' : lang === 'zh' ? '体感' : lang === 'ko' ? '체감' : '感知'}
       </span>
     </div>
@@ -234,6 +281,7 @@ export function QuakeList({
   archiveDate,
   onSelectArchiveDate,
   onExitArchiveMode,
+  colorVisionMode = 'standard',
 }: QuakeListProps) {
   const m = getMessages(lang);
   const uc = USERQUAKE_CORNER_COPY[lang];
@@ -241,6 +289,8 @@ export function QuakeList({
   const scopeTotalCount = isUserquakeCorner ? counts.userquake : counts.all;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [activeDateDial, setActiveDateDial] = useState<'from' | 'to' | null>(null);
+  const todayYmd = getJstTodayParts().ymd;
 
   const handleRowCopy = async (record: P2PQuakeRecord) => {
     const ok = await copyTextToClipboard(formatQuakeForClipboard(record, lang));
@@ -389,39 +439,101 @@ export function QuakeList({
           aria-label={m.list.maxScale}
           className="grid grid-cols-2 gap-2 rounded-md border border-[var(--nein-border-subtle)] bg-[var(--nein-sub)] p-2.5"
         >
-          <div className="min-w-0">
-            <label
-              htmlFor="quake-date-from"
-              className="mb-1 block text-[10px] font-medium text-slate-600 dark:text-slate-400"
-            >
-              {m.list.dateFrom}
-            </label>
-            <input
-              id="quake-date-from"
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => onDateFromChange(e.target.value)}
-              className="w-full rounded border border-[var(--nein-border)] bg-[var(--nein-surface)] px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-[var(--nein-accent)] focus:outline-none dark:text-slate-200"
-            />
-          </div>
+          <LiquidGlassDateField
+            id="quake-date-from"
+            testId="quake-date-from-trigger"
+            label={m.list.dateFrom}
+            value={dateFrom}
+            lang={lang}
+            isOpen={activeDateDial === 'from'}
+            onToggle={() =>
+              setActiveDateDial((prev) => (prev === 'from' ? null : 'from'))
+            }
+            onClear={() => onDateFromChange('')}
+          />
 
-          <div className="min-w-0">
-            <label
-              htmlFor="quake-date-to"
-              className="mb-1 block text-[10px] font-medium text-slate-600 dark:text-slate-400"
-            >
-              {m.list.dateTo}
-            </label>
-            <input
-              id="quake-date-to"
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => onDateToChange(e.target.value)}
-              className="w-full rounded border border-[var(--nein-border)] bg-[var(--nein-surface)] px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-[var(--nein-accent)] focus:outline-none dark:text-slate-200"
-            />
-          </div>
+          <LiquidGlassDateField
+            id="quake-date-to"
+            testId="quake-date-to-trigger"
+            label={m.list.dateTo}
+            value={dateTo}
+            lang={lang}
+            isOpen={activeDateDial === 'to'}
+            onToggle={() =>
+              setActiveDateDial((prev) => (prev === 'to' ? null : 'to'))
+            }
+            onClear={() => onDateToChange('')}
+          />
+
+          {activeDateDial && (
+            <div className="col-span-2 pt-1">
+              {/* Quick Start / End Switcher */}
+              <div
+                role="tablist"
+                aria-label={`${m.list.dateFrom} / ${m.list.dateTo}`}
+                className="mb-2 grid grid-cols-2 gap-1 rounded-full border border-[var(--nein-border-subtle)] bg-[var(--nein-surface)] p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeDateDial === 'from'}
+                  onClick={() => setActiveDateDial('from')}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    activeDateDial === 'from'
+                      ? 'bg-[var(--nein-accent)] text-[var(--nein-accent-contrast)]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {m.list.dateFrom}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeDateDial === 'to'}
+                  onClick={() => setActiveDateDial('to')}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    activeDateDial === 'to'
+                      ? 'bg-[var(--nein-accent)] text-[var(--nein-accent-contrast)]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {m.list.dateTo}
+                </button>
+              </div>
+
+              <LiquidGlassDateDial
+                lang={lang}
+                testIdPrefix={`quake-range-dial-${activeDateDial}`}
+                title={activeDateDial === 'from' ? m.list.dateFrom : m.list.dateTo}
+                value={activeDateDial === 'from' ? dateFrom : dateTo}
+                minYmd={activeDateDial === 'to' && dateFrom ? dateFrom : undefined}
+                maxYmd={activeDateDial === 'from' && dateTo ? dateTo : todayYmd}
+                onChange={(nextYmd) => {
+                  if (activeDateDial === 'from') {
+                    onDateFromChange(nextYmd);
+                  } else {
+                    onDateToChange(nextYmd);
+                  }
+                }}
+                onConfirm={(nextYmd) => {
+                  if (activeDateDial === 'from') {
+                    onDateFromChange(nextYmd);
+                  } else {
+                    onDateToChange(nextYmd);
+                  }
+                  setActiveDateDial(null);
+                }}
+                onClear={() => {
+                  if (activeDateDial === 'from') {
+                    onDateFromChange('');
+                  } else {
+                    onDateToChange('');
+                  }
+                }}
+                onClose={() => setActiveDateDial(null)}
+              />
+            </div>
+          )}
 
           <div className="min-w-0">
             <label
@@ -681,7 +793,11 @@ export function QuakeList({
                       aria-label={`${title} ${metaSummary}`}
                       className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--nein-accent)]"
                     >
-                      <ScaleSquare record={record} lang={lang} />
+                      <ScaleSquare
+                        record={record}
+                        lang={lang}
+                        colorVisionMode={colorVisionMode}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span

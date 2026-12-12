@@ -12,6 +12,13 @@ import {
 import { useEffect, useState } from 'react';
 import type { EEW556, EEWDetection554, JMAQuake551, P2PQuakeRecord } from '../types/quake';
 import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getAccessibleScaleStyle,
+  getPatternCssClass,
+} from '../utils/colorVision';
 import type { LocalEewImpactAnalysis } from '../utils/eewSpeech';
 import { localizeJapanesePlaceName } from '../utils/eewSpeechLocale';
 import { type AppLanguage, LANGUAGE_OPTIONS, getMessages } from '../utils/i18n';
@@ -37,6 +44,7 @@ interface EEWWarningModalProps {
   alert: EEW556 | EEWDetection554 | null;
   records?: P2PQuakeRecord[];
   mapGenSettings?: MapGeneratorSettings;
+  colorVisionMode?: ColorVisionMode;
   onOpenMapGenerator?: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
   onDismiss: () => void;
   localImpact?: LocalEewImpactAnalysis | null;
@@ -126,6 +134,7 @@ export function EEWWarningModal({
   alert,
   records = [],
   mapGenSettings = DEFAULT_MAP_GENERATOR_SETTINGS,
+  colorVisionMode = 'standard',
   onOpenMapGenerator,
   onDismiss,
   localImpact = null,
@@ -139,6 +148,8 @@ export function EEWWarningModal({
   onSwitchSpeechLang,
 }: EEWWarningModalProps) {
   const m = getMessages(lang);
+  const eewAlertStyle = getAccessibleAlertStyle('eew_warning', colorVisionMode);
+  const cvPalette = getAccessibleMapPalette(colorVisionMode);
   const activeSpeechLang = speechLang ?? lang;
   const speechCopy = MODAL_SPEECH_COPY[lang] ?? MODAL_SPEECH_COPY.ja;
   const [copied, setCopied] = useState(false);
@@ -181,31 +192,42 @@ export function EEWWarningModal({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="eew-modal-title"
-        className={`flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border shadow-2xl ${
-          isCancelled
-            ? 'border-slate-600 bg-[#111827]'
-            : 'border-red-500 bg-[#130A0D]'
+        className={`flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border-2 shadow-2xl ${
+          isCancelled ? 'border-slate-600 bg-[#111827]' : 'bg-[#0F131C]'
         }`}
+        style={!isCancelled ? { borderColor: eewAlertStyle.border } : undefined}
       >
         {/* Top Emergency Header */}
         <div
           className={`flex shrink-0 items-center justify-between gap-4 px-5 py-4 ${
-            isCancelled ? 'bg-slate-800' : 'bg-red-700'
+            isCancelled
+              ? 'bg-slate-800 text-white'
+              : cvPalette.useIntensityPatterns
+              ? getPatternCssClass(eewAlertStyle.pattern)
+              : ''
           }`}
+          style={
+            !isCancelled
+              ? { backgroundColor: eewAlertStyle.bg, color: eewAlertStyle.fg }
+              : undefined
+          }
         >
           <div className="flex items-center gap-3">
             <AlertTriangle
-              className={`h-6 w-6 shrink-0 ${
-                isCancelled ? 'text-slate-200' : 'text-white'
-              }`}
+              className="h-6 w-6 shrink-0"
               aria-hidden="true"
             />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="eew-modal-title"
-                  className="text-base font-bold tracking-tight text-white sm:text-xl"
+                  className="text-base font-bold tracking-tight sm:text-xl"
                 >
+                  {!isCancelled && (
+                    <span aria-hidden="true" className="mr-1.5">
+                      {eewAlertStyle.symbol}
+                    </span>
+                  )}
                   {isCancelled
                     ? m.eewModal.cancelledTitle
                     : alert.code === 554
@@ -213,12 +235,12 @@ export function EEWWarningModal({
                     : m.eewModal.warningTitle}
                 </h2>
                 {alert.isTest && (
-                  <span className="shrink-0 whitespace-nowrap rounded bg-amber-400 px-2 py-0.5 text-xs font-bold text-slate-950">
+                  <span className="shrink-0 whitespace-nowrap rounded border border-slate-950 bg-amber-300 px-2 py-0.5 text-xs font-bold text-slate-950">
                     {m.eewModal.testBadge}
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 font-mono text-xs tabular-nums text-white/85">
+              <p className="mt-0.5 font-mono text-xs tabular-nums opacity-90">
                 {alert.code === 556
                   ? `${lang === 'en' ? `#${alert.issue.serial}` : `第${alert.issue.serial}報`} · ${formatTimestamp(alert.issue.time)}`
                   : formatTimestamp(alert.time)}
@@ -271,19 +293,36 @@ export function EEWWarningModal({
                   </div>
                 </div>
 
-                {scalePresentation && (
-                  <div className="shrink-0 rounded-md border border-red-500/60 bg-red-950/90 px-4 py-3 text-center">
-                    <div className="text-[11px] font-medium text-red-200">
-                      {m.eewModal.predictedMaxScale}
+                {scalePresentation && (() => {
+                  const st = getAccessibleScaleStyle(maxScale, colorVisionMode);
+                  const patCls =
+                    cvPalette.useIntensityPatterns && st ? getPatternCssClass(st.pattern) : '';
+                  return (
+                    <div
+                      className={`shrink-0 rounded-md border-2 px-4 py-3 text-center ${patCls}`}
+                      style={
+                        st
+                          ? { backgroundColor: st.fill, color: st.text, borderColor: st.border }
+                          : {
+                              backgroundColor: eewAlertStyle.bg,
+                              color: eewAlertStyle.fg,
+                              borderColor: eewAlertStyle.border,
+                            }
+                      }
+                    >
+                      <div className="text-[11px] font-bold opacity-90">
+                        {st ? `${st.tierSymbol} ` : ''}
+                        {m.eewModal.predictedMaxScale}
+                      </div>
+                      <div className="mt-0.5 font-mono text-2xl font-extrabold tabular-nums">
+                        {scalePresentation.label}
+                        <span className="ml-1 text-xs font-bold opacity-90">
+                          {m.eewModal.orHigher}
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-0.5 font-mono text-2xl font-extrabold tabular-nums text-white">
-                      {scalePresentation.label}
-                      <span className="ml-1 text-xs font-medium text-red-200">
-                        {m.eewModal.orHigher}
-                      </span>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               {alert.areas && alert.areas.length > 0 && (
@@ -479,6 +518,7 @@ export function EEWWarningModal({
               record={alert}
               records={records}
               settings={mapGenSettings}
+              colorVisionMode={colorVisionMode}
               onOpenGenerator={onOpenMapGenerator}
             />
           )}

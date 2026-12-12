@@ -21,6 +21,12 @@ import type {
   VolcanoLocationEntry,
 } from '../../types/disaster';
 import type { P2PQuakeRecord } from '../../types/quake';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getColorVisionOption,
+} from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import {
@@ -52,6 +58,7 @@ interface NationalDisasterMapProps {
   amedasPoints: AmedasStationPoint[];
   onRequestAmedas: () => void;
   radarTimelines: RadarTimelinesBundle | null;
+  colorVisionMode?: ColorVisionMode;
 }
 
 const REGION_PRESETS: Array<{ id: string; label: Record<AppLanguage, string>; lat: number; lon: number; zoom: number }> = [
@@ -96,8 +103,11 @@ export function NationalDisasterMap({
   amedasPoints,
   onRequestAmedas,
   radarTimelines,
+  colorVisionMode = 'standard',
 }: NationalDisasterMapProps) {
   const ext = getExtendedMessages(lang);
+  const cvPalette = useMemo(() => getAccessibleMapPalette(colorVisionMode), [colorVisionMode]);
+  const cvLabel = getColorVisionOption(colorVisionMode).mapDisclosure[lang];
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileImgCacheRef = useRef<Map<string, HTMLImageElement | 'loading' | 'error'>>(new Map());
@@ -314,58 +324,92 @@ export function NationalDisasterMap({
       y: latToWorldY(lat, z) - cyWorld + height / 2,
     });
 
-    // 3. Tsunami Coastal Areas Overlay
+    // 3. Tsunami Coastal Areas Overlay (non-color shapes + letter tags + accessible palette)
     if (config.enabledLayers.tsunami_areas) {
       for (const ts of jmaTsunamis.slice(0, 2)) {
         for (const area of ts.areas) {
           if (area.lat === null || area.lon === null) continue;
           const pt = project(area.lat, area.lon);
-          const color =
+          const alertStyle =
             area.severity === 'major_warning'
-              ? '#c026d3'
+              ? getAccessibleAlertStyle('special_warning', colorVisionMode)
               : area.severity === 'warning'
-              ? '#dc2626'
+              ? getAccessibleAlertStyle('warning', colorVisionMode)
               : area.severity === 'watch'
-              ? '#f59e0b'
-              : area.severity === 'lifted'
-              ? '#64748b'
-              : '#0284c7';
+              ? getAccessibleAlertStyle('advisory', colorVisionMode)
+              : getAccessibleAlertStyle('info', colorVisionMode);
+          const fill = area.severity === 'lifted' ? '#64748b' : alertStyle.bg;
+          const fg = area.severity === 'lifted' ? '#ffffff' : alertStyle.fg;
+          const tag =
+            area.severity === 'major_warning'
+              ? '大'
+              : area.severity === 'warning'
+              ? '警'
+              : area.severity === 'watch'
+              ? '注'
+              : '解';
+
+          ctx.save();
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
-          ctx.fillStyle = color;
+          if (area.severity === 'major_warning') {
+            // Diamond for Major Tsunami Warning
+            ctx.moveTo(pt.x, pt.y - 10);
+            ctx.lineTo(pt.x + 10, pt.y);
+            ctx.lineTo(pt.x, pt.y + 10);
+            ctx.lineTo(pt.x - 10, pt.y);
+            ctx.closePath();
+          } else if (area.severity === 'warning') {
+            // Square for Tsunami Warning
+            ctx.rect(pt.x - 8, pt.y - 8, 16, 16);
+          } else {
+            // Circle for Advisory / Lifted
+            ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
+          }
+          ctx.fillStyle = fill;
           ctx.fill();
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 2;
           ctx.strokeStyle = '#ffffff';
           ctx.stroke();
+
+          ctx.fillStyle = fg;
+          ctx.font = '800 9px "Noto Sans JP", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, pt.x, pt.y + 0.5);
+          ctx.restore();
         }
       }
     }
 
-    // 4. Volcanoes Layer (120 JMA Volcanoes)
+    // 4. Volcanoes Layer (120 JMA Volcanoes — accessible triangle + alert level tag)
     if (config.enabledLayers.volcanoes) {
       const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
       const sortedVolcanoes = [...volcanoes].sort(
         (a, b) => (b.alertLevelNum ?? 0) - (a.alertLevelNum ?? 0),
       );
+      const warnStyle = getAccessibleAlertStyle('warning', colorVisionMode);
+      const advStyle = getAccessibleAlertStyle('advisory', colorVisionMode);
       for (const v of sortedVolcanoes) {
         const pt = project(v.lat, v.lon);
         if (pt.x < -10 || pt.x > width + 10 || pt.y < -10 || pt.y > height + 10) continue;
-        const isAlert = (v.alertLevelNum ?? 0) >= 2;
+        const lv = v.alertLevelNum ?? 1;
+        const isAlert = lv >= 2;
         ctx.beginPath();
-        ctx.moveTo(pt.x, pt.y - (isAlert ? 8 : 5));
-        ctx.lineTo(pt.x - (isAlert ? 7 : 4.5), pt.y + (isAlert ? 6 : 4));
-        ctx.lineTo(pt.x + (isAlert ? 7 : 4.5), pt.y + (isAlert ? 6 : 4));
+        ctx.moveTo(pt.x, pt.y - (isAlert ? 9 : 5.5));
+        ctx.lineTo(pt.x - (isAlert ? 8 : 5), pt.y + (isAlert ? 7 : 4.5));
+        ctx.lineTo(pt.x + (isAlert ? 8 : 5), pt.y + (isAlert ? 7 : 4.5));
         ctx.closePath();
-        ctx.fillStyle = isAlert ? '#ef4444' : '#f97316';
+        ctx.fillStyle = lv >= 3 ? warnStyle.bg : isAlert ? advStyle.bg : '#64748b';
         ctx.fill();
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = isAlert ? 1.8 : 1.1;
         ctx.stroke();
         if (z >= 8 || isAlert) {
-          const label = lang === 'en' ? v.nameEn : v.nameJp;
-          ctx.font = '600 10px sans-serif';
+          const baseName = lang === 'en' ? v.nameEn : v.nameJp;
+          const label = isAlert ? `${baseName} [Lv.${lv}]` : baseName;
+          ctx.font = '700 10px "Plus Jakarta Sans", "Noto Sans JP", sans-serif';
           const textW = ctx.measureText(label).width + 6;
-          const box = { x: pt.x + 6, y: pt.y - 8, w: textW, h: 14 };
+          const box = { x: pt.x + 8, y: pt.y - 8, w: textW, h: 14 };
           const collides = placedBoxes.some(
             (b) =>
               box.x < b.x + b.w &&
@@ -376,10 +420,10 @@ export function NationalDisasterMap({
           if (!collides || z >= 10) {
             placedBoxes.push(box);
             ctx.fillStyle = '#ffffff';
-            ctx.strokeStyle = 'rgba(15,23,42,0.88)';
-            ctx.lineWidth = 3;
-            ctx.strokeText(label, pt.x + 8, pt.y + 3);
-            ctx.fillText(label, pt.x + 8, pt.y + 3);
+            ctx.strokeStyle = 'rgba(15,23,42,0.94)';
+            ctx.lineWidth = 3.2;
+            ctx.strokeText(label, pt.x + 10, pt.y + 3);
+            ctx.fillText(label, pt.x + 10, pt.y + 3);
           }
         }
       }
@@ -445,14 +489,19 @@ export function NationalDisasterMap({
       for (const ep of epicenters) {
         const pt = project(ep.lat, ep.lon);
         if (pt.x < -12 || pt.x > width + 12 || pt.y < -12 || pt.y > height + 12) continue;
-        const size = ep.isMajor ? 7 : 5;
-        ctx.strokeStyle = ep.isMajor ? '#ef4444' : '#f59e0b';
-        ctx.lineWidth = 2.5;
+        const size = ep.isMajor ? 7.5 : 5.5;
+        ctx.strokeStyle = cvPalette.epicenterHalo;
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
         ctx.moveTo(pt.x - size, pt.y - size);
         ctx.lineTo(pt.x + size, pt.y + size);
         ctx.moveTo(pt.x + size, pt.y - size);
         ctx.lineTo(pt.x - size, pt.y + size);
+        ctx.stroke();
+        ctx.strokeStyle = ep.isMajor
+          ? cvPalette.epicenterCore
+          : getAccessibleAlertStyle('advisory', colorVisionMode).bg;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
       }
     }
@@ -464,8 +513,8 @@ export function NationalDisasterMap({
           const pt = project(ty.currentLat, ty.currentLon);
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, 12, 0, Math.PI * 2);
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = cvPalette.epicenterCore;
+          ctx.lineWidth = 2.4;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.setLineDash([]);
@@ -476,7 +525,9 @@ export function NationalDisasterMap({
     ctx.restore();
   }, [
     amedasPoints,
+    colorVisionMode,
     config,
+    cvPalette,
     frameIndex,
     getTileImage,
     jmaQuakes,
@@ -690,16 +741,38 @@ export function NationalDisasterMap({
 
           {/* Legend & Safety Notes */}
           <div className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-3 text-[11px] text-slate-700 dark:text-slate-300">
-            <div className="font-bold text-slate-900 dark:text-slate-100 mb-1.5">
-              {ext.map.legendHeading}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <span className="font-bold text-slate-900 dark:text-slate-100">
+                {ext.map.legendHeading}
+              </span>
+              <span className="rounded border border-[var(--nein-border)] bg-[var(--nein-surface)] px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                {cvLabel}
+              </span>
             </div>
             <div className="flex flex-wrap gap-3">
-              <span className="inline-flex items-center gap-1"><strong className="text-red-500">×</strong> {ext.map.layerLabels.quake_epicenters}</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-fuchsia-600 inline-block" /> {ext.map.layerLabels.tsunami_areas}</span>
-              <span className="inline-flex items-center gap-1"><strong className="text-orange-500">▲</strong> {ext.map.layerLabels.volcanoes}</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 bg-green-600 inline-block" /> {ext.map.layerLabels.evacuation_shelters}</span>
+              <span className="inline-flex items-center gap-1">
+                <strong style={{ color: cvPalette.epicenterCore }}>×</strong> {ext.map.layerLabels.quake_epicenters}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-sm text-[9px] font-black"
+                  style={{
+                    backgroundColor: cvPalette.alerts.special_warning.bg,
+                    color: cvPalette.alerts.special_warning.fg,
+                  }}
+                >
+                  大
+                </span>
+                {ext.map.layerLabels.tsunami_areas} (◇大/■警/○注)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <strong style={{ color: cvPalette.alerts.warning.bg }}>▲</strong> {ext.map.layerLabels.volcanoes} (Lv)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 border border-slate-900 dark:border-white bg-emerald-600 inline-block" /> {ext.map.layerLabels.evacuation_shelters}
+              </span>
             </div>
-            <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <p className="mt-1.5 text-[11px] text-amber-800 dark:text-amber-300">
               {ext.map.typhoonCircleNote} · {ext.map.shelterZoomHint}
             </p>
           </div>

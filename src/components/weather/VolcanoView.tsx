@@ -1,6 +1,12 @@
 import { Flame, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { JmaXmlBulletin, VolcanoLocationEntry } from '../../types/disaster';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getPatternCssClass,
+} from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import { formatJstTimestamp } from '../../utils/weatherParser';
@@ -11,6 +17,7 @@ interface VolcanoViewProps {
   volcanoes: VolcanoLocationEntry[];
   xmlBulletins: JmaXmlBulletin[];
   onRefresh: () => void;
+  colorVisionMode?: ColorVisionMode;
 }
 
 export function VolcanoView({
@@ -18,8 +25,10 @@ export function VolcanoView({
   volcanoes,
   xmlBulletins,
   onRefresh,
+  colorVisionMode = 'standard',
 }: VolcanoViewProps) {
   const ext = getExtendedMessages(lang);
+  const cvPalette = getAccessibleMapPalette(colorVisionMode);
   const [query, setQuery] = useState('');
 
   const volcanoBulletins = useMemo(
@@ -131,15 +140,20 @@ export function VolcanoView({
 
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {filteredVolcanoes.slice(0, 90).map((v) => {
-            const isElevated = (v.alertLevelNum ?? 0) >= 2;
+            const lv = v.alertLevelNum ?? 1;
+            const isElevated = lv >= 2;
+            const tier = lv >= 4 ? 'special_warning' : lv >= 3 ? 'warning' : lv >= 2 ? 'advisory' : 'info';
+            const st = getAccessibleAlertStyle(tier, colorVisionMode);
+            const patCls = cvPalette.useIntensityPatterns ? getPatternCssClass(st.pattern) : '';
             return (
               <div
                 key={v.code}
-                className={`rounded-lg border p-3 text-xs ${
+                className="rounded-lg border p-3 text-xs bg-[var(--nein-sub)]"
+                style={
                   isElevated
-                    ? 'border-red-500/70 bg-red-500/10'
-                    : 'border-[var(--nein-border)] bg-[var(--nein-sub)]'
-                }`}
+                    ? { borderColor: st.bg, borderWidth: '2px' }
+                    : { borderColor: 'var(--nein-border)' }
+                }
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -152,13 +166,11 @@ export function VolcanoView({
                   </div>
                   {v.alertLevelText && (
                     <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                        isElevated
-                          ? 'bg-red-600 text-white'
-                          : 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
-                      }`}
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${patCls}`}
+                      style={{ backgroundColor: st.bg, color: st.fg, borderColor: st.border }}
                     >
-                      {v.alertLevelText}
+                      <span aria-hidden="true">{st.symbol}</span>
+                      <span>{v.alertLevelText}</span>
                     </span>
                   )}
                 </div>

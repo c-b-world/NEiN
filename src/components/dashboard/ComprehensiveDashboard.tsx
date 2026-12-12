@@ -34,6 +34,12 @@ import type {
 } from '../../types/disaster';
 import type { P2PQuakeRecord } from '../../types/quake';
 import type { PrefectureOverviewRow } from '../../types/weather';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleScaleStyle,
+  getPatternCssClass,
+} from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import { getRecordTitle, getScalePresentation } from '../../utils/quakeParser';
@@ -41,6 +47,7 @@ import { formatJstTimestamp } from '../../utils/weatherParser';
 
 interface ComprehensiveDashboardProps {
   lang: AppLanguage;
+  colorVisionMode?: ColorVisionMode;
   cards: DashboardCardSetting[];
   onMoveCard: (id: DashboardCardId, dir: -1 | 1) => void;
   onToggleVisible: (id: DashboardCardId) => void;
@@ -63,6 +70,7 @@ interface ComprehensiveDashboardProps {
 
 export function ComprehensiveDashboard({
   lang,
+  colorVisionMode = 'standard',
   cards,
   onMoveCard,
   onToggleVisible,
@@ -84,6 +92,9 @@ export function ComprehensiveDashboard({
 }: ComprehensiveDashboardProps) {
   const ext = getExtendedMessages(lang);
   const [isCustomizing, setIsCustomizing] = useState(false);
+  const eewAlertStyle = getAccessibleAlertStyle('eew_warning', colorVisionMode);
+  const specialAlertStyle = getAccessibleAlertStyle('special_warning', colorVisionMode);
+  const warningAlertStyle = getAccessibleAlertStyle('warning', colorVisionMode);
 
   const badgeText = {
     ja: {
@@ -164,17 +175,41 @@ export function ComprehensiveDashboard({
         return urgentExists ? (
           <div className="space-y-2 text-xs">
             {activeEew && (
-              <div className="rounded border border-red-500 bg-red-500/15 p-2.5 font-bold text-red-700 dark:text-red-200">
+              <div
+                className={`rounded border-2 p-2.5 font-bold ${getPatternCssClass(eewAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: eewAlertStyle.bg,
+                  color: eewAlertStyle.fg,
+                  borderColor: eewAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true" className="mr-1">{eewAlertStyle.symbol}</span>
                 {badgeText.eewPrefix}: {getRecordTitle(activeEew, lang)}
               </div>
             )}
             {activeTsunami && (
-              <div className="rounded border border-fuchsia-500 bg-fuchsia-500/15 p-2.5 font-bold text-fuchsia-800 dark:text-fuchsia-200">
+              <div
+                className={`rounded border-2 p-2.5 font-bold ${getPatternCssClass(specialAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: specialAlertStyle.bg,
+                  color: specialAlertStyle.fg,
+                  borderColor: specialAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true" className="mr-1">{specialAlertStyle.symbol}</span>
                 {badgeText.tsunamiPrefix}: {activeTsunami.title} — {activeTsunami.epicenter}
               </div>
             )}
             {specialWarningsTotal > 0 && (
-              <div className="rounded border border-fuchsia-500 bg-fuchsia-500/15 p-2.5 font-bold text-fuchsia-800 dark:text-fuchsia-200">
+              <div
+                className={`rounded border-2 p-2.5 font-bold ${getPatternCssClass(specialAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: specialAlertStyle.bg,
+                  color: specialAlertStyle.fg,
+                  borderColor: specialAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true" className="mr-1">{specialAlertStyle.symbol}</span>
                 {badgeText.specialActive(specialWarningsTotal)}
               </div>
             )}
@@ -185,13 +220,36 @@ export function ComprehensiveDashboard({
           </p>
         );
 
-      case 'latest_quake':
+      case 'latest_quake': {
+        const latestScaleStyle =
+          latestP2PQuake && latestP2PQuake.code === 551
+            ? getAccessibleScaleStyle(latestP2PQuake.earthquake.maxScale, colorVisionMode)
+            : null;
         return (
           <div className="space-y-2.5 text-sm">
             {latestP2PQuake ? (
               <div className="rounded-lg border border-[var(--nein-border-subtle)] bg-[var(--nein-surface)] p-3">
-                <div className="font-bold leading-snug text-slate-900 dark:text-slate-100">
-                  {getRecordTitle(latestP2PQuake, lang)}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold leading-snug text-slate-900 dark:text-slate-100">
+                    {getRecordTitle(latestP2PQuake, lang)}
+                  </div>
+                  {latestP2PQuake.code === 551 && latestScaleStyle && (
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded border-2 px-2 py-0.5 font-mono text-xs font-extrabold ${getPatternCssClass(latestScaleStyle.pattern)}`}
+                      style={{
+                        backgroundColor: latestScaleStyle.fill,
+                        color: latestScaleStyle.text,
+                        borderColor: latestScaleStyle.border,
+                      }}
+                    >
+                      {colorVisionMode !== 'standard' && (
+                        <span aria-hidden="true" className="text-[10px]">
+                          {latestScaleStyle.tierSymbol}
+                        </span>
+                      )}
+                      {getScalePresentation(latestP2PQuake.earthquake.maxScale, lang).label}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1.5 font-mono text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   {latestP2PQuake.code === 551
@@ -218,6 +276,7 @@ export function ComprehensiveDashboard({
             </button>
           </div>
         );
+      }
 
       case 'tsunami_status':
         return (
@@ -248,10 +307,26 @@ export function ComprehensiveDashboard({
         return (
           <div className="space-y-2.5 text-sm">
             <div className="flex flex-wrap gap-2 font-mono text-xs">
-              <span className="rounded-md bg-fuchsia-500/20 px-2.5 py-1.5 font-bold text-fuchsia-800 dark:text-fuchsia-200">
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-bold ${getPatternCssClass(specialAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: specialAlertStyle.bg,
+                  color: specialAlertStyle.fg,
+                  borderColor: specialAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true">{specialAlertStyle.symbol}</span>
                 {badgeText.special}: {specialWarningsTotal}
               </span>
-              <span className="rounded-md bg-red-500/20 px-2.5 py-1.5 font-bold text-red-700 dark:text-red-200">
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-bold ${getPatternCssClass(warningAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: warningAlertStyle.bg,
+                  color: warningAlertStyle.fg,
+                  borderColor: warningAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true">{warningAlertStyle.symbol}</span>
                 {badgeText.warning}: {warningsTotal}
               </span>
             </div>

@@ -6,6 +6,8 @@ export type ColorThemeId = 'sky' | 'emerald' | 'indigo' | 'amber' | 'slate';
 
 export type BackgroundMotionId = 'off' | 'spring' | 'summer' | 'autumn' | 'winter' | 'space';
 
+export type UiStyleId = 'classic' | 'liquid_glass';
+
 export interface ColorThemeOption {
   id: ColorThemeId;
   name: string;
@@ -38,16 +40,19 @@ export interface ThemeSettings {
   mode: ThemeMode;
   colorTheme: ColorThemeId;
   backgroundMotion: BackgroundMotionId;
+  uiStyle: UiStyleId;
 }
 
 export const THEME_MODE_STORAGE_KEY = 'nein_theme_mode';
 export const COLOR_THEME_STORAGE_KEY = 'nein_color_theme';
 export const BACKGROUND_MOTION_STORAGE_KEY = 'nein_bg_motion';
+export const UI_STYLE_STORAGE_KEY = 'nein_ui_style';
 
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   mode: 'dark',
   colorTheme: 'sky',
   backgroundMotion: 'off',
+  uiStyle: 'liquid_glass',
 };
 
 export const BACKGROUND_MOTION_OPTIONS: BackgroundMotionOption[] = [
@@ -262,6 +267,10 @@ export function isValidBackgroundMotion(value: unknown): value is BackgroundMoti
   return BACKGROUND_MOTION_OPTIONS.some((opt) => opt.id === value);
 }
 
+export function isValidUiStyle(value: unknown): value is UiStyleId {
+  return value === 'classic' || value === 'liquid_glass';
+}
+
 export function resolveEffectiveBackgroundMotion(
   motion: BackgroundMotionId,
   mode: ThemeMode,
@@ -288,6 +297,7 @@ export function loadThemeSettings(): ThemeSettings {
     const storedMode = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
     const storedColor = window.localStorage.getItem(COLOR_THEME_STORAGE_KEY);
     const storedMotion = window.localStorage.getItem(BACKGROUND_MOTION_STORAGE_KEY);
+    const storedUiStyle = window.localStorage.getItem(UI_STYLE_STORAGE_KEY);
     return {
       mode: isValidThemeMode(storedMode) ? storedMode : DEFAULT_THEME_SETTINGS.mode,
       colorTheme: isValidColorTheme(storedColor)
@@ -296,6 +306,9 @@ export function loadThemeSettings(): ThemeSettings {
       backgroundMotion: isValidBackgroundMotion(storedMotion)
         ? storedMotion
         : DEFAULT_THEME_SETTINGS.backgroundMotion,
+      uiStyle: isValidUiStyle(storedUiStyle)
+        ? storedUiStyle
+        : DEFAULT_THEME_SETTINGS.uiStyle,
     };
   } catch {
     return DEFAULT_THEME_SETTINGS;
@@ -308,6 +321,7 @@ export function saveThemeSettings(settings: ThemeSettings): void {
       window.localStorage.setItem(THEME_MODE_STORAGE_KEY, settings.mode);
       window.localStorage.setItem(COLOR_THEME_STORAGE_KEY, settings.colorTheme);
       window.localStorage.setItem(BACKGROUND_MOTION_STORAGE_KEY, settings.backgroundMotion);
+      window.localStorage.setItem(UI_STYLE_STORAGE_KEY, settings.uiStyle);
     }
   } catch {
     // Ignore storage quota or privacy mode errors
@@ -330,4 +344,5 @@ export function applyThemeToDocument(settings: ThemeSettings): void {
     settings.mode,
   );
   root.setAttribute('data-bg-motion', effectiveMotion);
+  root.setAttribute('data-ui-style', settings.uiStyle);
 }

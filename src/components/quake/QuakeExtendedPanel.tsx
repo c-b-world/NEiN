@@ -6,6 +6,12 @@ import type {
   JmaTsunamiSummaryItem,
   JmaXmlBulletin,
 } from '../../types/disaster';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getAccessibleMapPalette,
+  getPatternCssClass,
+} from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import { fetchJmaQuakeDetailRaw } from '../../utils/jmaFeedsApi';
@@ -20,6 +26,7 @@ interface QuakeExtendedPanelProps {
   xmlBulletins: JmaXmlBulletin[];
   onLoadTsunamiDetail: (item: JmaTsunamiSummaryItem) => Promise<JmaTsunamiSummaryItem>;
   onRefresh: () => void;
+  colorVisionMode?: ColorVisionMode;
 }
 
 export function QuakeExtendedPanel({
@@ -30,7 +37,9 @@ export function QuakeExtendedPanel({
   xmlBulletins,
   onLoadTsunamiDetail,
   onRefresh,
+  colorVisionMode = 'standard',
 }: QuakeExtendedPanelProps) {
+  const cvPalette = getAccessibleMapPalette(colorVisionMode);
   const ext = getExtendedMessages(lang);
   const [kindFilter, setKindFilter] = useState<'all' | 'domestic' | 'distant' | 'long_period' | 'special'>('all');
   const [detailTextMap, setDetailTextMap] = useState<Record<string, string>>({});
@@ -98,14 +107,22 @@ export function QuakeExtendedPanel({
           ) : (
             <div className="mt-4 space-y-4">
               {jmaTsunamis.slice(0, 5).map((ts) => {
-                const sevTone =
+                const tier =
                   ts.highestSeverity === 'major_warning'
-                    ? 'border-fuchsia-600 bg-fuchsia-950/85 text-fuchsia-100'
+                    ? 'special_warning'
                     : ts.highestSeverity === 'warning'
-                    ? 'border-red-600 bg-red-950/75 text-red-100'
+                    ? 'warning'
                     : ts.highestSeverity === 'watch'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-900 dark:text-amber-100'
-                    : 'border-[var(--nein-border)] bg-[var(--nein-sub)] text-slate-900 dark:text-slate-100';
+                    ? 'advisory'
+                    : 'info';
+                const aStyle = getAccessibleAlertStyle(tier, colorVisionMode);
+                const isHighSeverity =
+                  ts.highestSeverity === 'major_warning' ||
+                  ts.highestSeverity === 'warning' ||
+                  ts.highestSeverity === 'watch';
+                const badgePatCls = cvPalette.useIntensityPatterns
+                  ? getPatternCssClass(aStyle.pattern)
+                  : '';
 
                 const sevLabel =
                   ts.highestSeverity === 'major_warning'
@@ -119,11 +136,27 @@ export function QuakeExtendedPanel({
                     : ext.quakeExt.tsunamiForecast;
 
                 return (
-                  <div key={ts.id} className={`rounded-lg border p-4 ${sevTone}`}>
+                  <div
+                    key={ts.id}
+                    className="rounded-lg border-2 p-4 bg-[var(--nein-sub)] text-slate-900 dark:text-slate-100"
+                    style={
+                      isHighSeverity
+                        ? { borderColor: aStyle.bg }
+                        : { borderColor: 'var(--nein-border)' }
+                    }
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded bg-black/25 px-2 py-0.5 text-xs font-bold">
-                          {sevLabel}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold ${badgePatCls}`}
+                          style={{
+                            backgroundColor: aStyle.bg,
+                            color: aStyle.fg,
+                            borderColor: aStyle.border,
+                          }}
+                        >
+                          <span aria-hidden="true">{aStyle.symbol}</span>
+                          <span>{sevLabel}</span>
                         </span>
                         <span className="text-sm font-bold">
                           {lang === 'en' && ts.enTitle ? ts.enTitle : ts.title} —{' '}
@@ -222,19 +255,39 @@ export function QuakeExtendedPanel({
                       if (a.lat === null || a.lon === null) return null;
                       const x = ((a.lon - 122) / (150 - 122)) * 340 + 10;
                       const y = ((46 - a.lat) / (46 - 23)) * 260 + 10;
-                      const fill =
+                      const tier =
                         a.severity === 'major_warning'
-                          ? '#d946ef'
+                          ? 'special_warning'
                           : a.severity === 'warning'
-                          ? '#ef4444'
+                          ? 'warning'
                           : a.severity === 'watch'
-                          ? '#f59e0b'
-                          : '#38bdf8';
+                          ? 'advisory'
+                          : 'info';
+                      const st = getAccessibleAlertStyle(tier, colorVisionMode);
                       return (
                         <g key={`${a.areaCode}-${idx}`}>
-                          <circle cx={x} cy={y} r={5} fill={fill} stroke="#fff" strokeWidth={1} />
-                          <text x={x + 7} y={y + 3} fontSize="8" fill="#e2e8f0">
-                            {a.areaName.slice(0, 8)}
+                          {a.severity === 'major_warning' ? (
+                            <polygon
+                              points={`${x},${y - 7} ${x + 7},${y} ${x},${y + 7} ${x - 7},${y}`}
+                              fill={st.bg}
+                              stroke="#fff"
+                              strokeWidth={1.3}
+                            />
+                          ) : a.severity === 'warning' ? (
+                            <rect
+                              x={x - 5.5}
+                              y={y - 5.5}
+                              width={11}
+                              height={11}
+                              fill={st.bg}
+                              stroke="#fff"
+                              strokeWidth={1.3}
+                            />
+                          ) : (
+                            <circle cx={x} cy={y} r={5.5} fill={st.bg} stroke="#fff" strokeWidth={1.3} />
+                          )}
+                          <text x={x + 9} y={y + 3} fontSize="8" fill="#f8fafc">
+                            {st.symbol} {a.areaName.slice(0, 8)}
                           </text>
                         </g>
                       );

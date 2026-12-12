@@ -30,6 +30,11 @@ import {
   formatJstClock,
   formatJstTimestamp,
 } from '../../utils/weatherParser';
+import {
+  type ColorVisionMode,
+  getAccessibleAlertStyle,
+  getPatternCssClass,
+} from '../../utils/colorVision';
 import { RawTextDrawer } from '../RawTextDrawer';
 import { WeatherCharts } from './WeatherCharts';
 import { WeatherIcon } from './WeatherIcon';
@@ -38,6 +43,7 @@ interface WeatherDashboardProps {
   lang: AppLanguage;
   isActive: boolean;
   themeMode: ThemeMode;
+  colorVisionMode?: ColorVisionMode;
 }
 
 const REGION_GROUP_LIST: Array<{ id: WeatherRegionGroup; label: string }> = [
@@ -103,9 +109,17 @@ function StatusIndicator({
   );
 }
 
-export function WeatherDashboard({ lang, isActive, themeMode }: WeatherDashboardProps) {
+export function WeatherDashboard({
+  lang,
+  isActive,
+  themeMode,
+  colorVisionMode = 'standard',
+}: WeatherDashboardProps) {
   const mw = getMessages(lang).weather;
   const ext = getExtendedMessages(lang);
+  const specialAlertStyle = getAccessibleAlertStyle('special_warning', colorVisionMode);
+  const warningAlertStyle = getAccessibleAlertStyle('warning', colorVisionMode);
+  const advisoryAlertStyle = getAccessibleAlertStyle('advisory', colorVisionMode);
   const {
     selectedOffice,
     selectedOfficeCode,
@@ -167,14 +181,27 @@ export function WeatherDashboard({ lang, isActive, themeMode }: WeatherDashboard
         <section
           role="alert"
           aria-live="assertive"
-          className="rounded-xl border-2 border-fuchsia-600 bg-gradient-to-r from-red-900 via-fuchsia-900 to-red-900 px-4 py-4 shadow-lg shadow-red-950/30 sm:px-6"
+          className={`rounded-xl border-2 px-4 py-4 shadow-lg sm:px-6 ${getPatternCssClass(specialAlertStyle.pattern)}`}
+          style={{
+            backgroundColor: specialAlertStyle.bg,
+            color: specialAlertStyle.fg,
+            borderColor: specialAlertStyle.border,
+          }}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-fuchsia-200" aria-hidden="true" />
+              <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0" aria-hidden="true" />
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-fuchsia-400 px-2 py-0.5 text-xs font-extrabold tracking-wider text-slate-950">
+                  <span
+                    className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-extrabold tracking-wider"
+                    style={{
+                      backgroundColor: specialAlertStyle.fg,
+                      color: specialAlertStyle.bg,
+                      borderColor: specialAlertStyle.border,
+                    }}
+                  >
+                    <span aria-hidden="true">{specialAlertStyle.symbol}</span>
                     {mw.specialWarningBadge}
                   </span>
                   {warning?.meta.isStale && (
@@ -183,10 +210,10 @@ export function WeatherDashboard({ lang, isActive, themeMode }: WeatherDashboard
                     </span>
                   )}
                 </div>
-                <p className="mt-1.5 text-sm font-bold text-white">
+                <p className="mt-1.5 text-sm font-bold">
                   {specialWarnings.map((w) => `${w.areaName}: ${w.name}（${w.status}）`).join(' ／ ')}
                 </p>
-                <p className="mt-1 text-xs text-fuchsia-100/90">
+                <p className="mt-1 text-xs opacity-90">
                   {mw.specialWarningAction}
                 </p>
               </div>
@@ -388,19 +415,36 @@ export function WeatherDashboard({ lang, isActive, themeMode }: WeatherDashboard
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {group.items.map((item, idx) => {
                             const isCleared = item.status === '解除';
-                            const tone = isCleared
-                              ? 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-400'
-                              : item.level === 'special'
-                              ? 'border-fuchsia-600 bg-fuchsia-950 text-fuchsia-100 font-bold'
-                              : item.level === 'warning'
-                              ? 'border-red-600/80 bg-red-600 text-white dark:bg-red-950/80 dark:text-red-100 font-semibold'
-                              : 'border-amber-500/70 bg-amber-100 text-amber-950 dark:border-amber-600/70 dark:bg-amber-950/60 dark:text-amber-100';
+                            if (isCleared) {
+                              return (
+                                <span
+                                  key={`${group.areaCode}-${item.code}-${idx}`}
+                                  className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-400"
+                                >
+                                  ○ {item.name}（{item.status}）
+                                </span>
+                              );
+                            }
+                            const alertStyle =
+                              item.level === 'special'
+                                ? specialAlertStyle
+                                : item.level === 'warning'
+                                ? warningAlertStyle
+                                : advisoryAlertStyle;
                             return (
                               <span
                                 key={`${group.areaCode}-${item.code}-${idx}`}
-                                className={`rounded border px-2 py-0.5 text-[11px] ${tone}`}
+                                className={`inline-flex items-center gap-1 rounded border-2 px-2 py-0.5 text-[11px] font-bold ${getPatternCssClass(alertStyle.pattern)}`}
+                                style={{
+                                  backgroundColor: alertStyle.bg,
+                                  color: alertStyle.fg,
+                                  borderColor: alertStyle.border,
+                                }}
                               >
-                                {item.name}（{item.status}）
+                                <span aria-hidden="true">{alertStyle.symbol}</span>
+                                <span>
+                                  {item.name}（{item.status}）
+                                </span>
                               </span>
                             );
                           })}
@@ -1114,15 +1158,39 @@ export function WeatherDashboard({ lang, isActive, themeMode }: WeatherDashboard
                             : ''}
                         </span>
                       ) : row.specialCount > 0 ? (
-                        <span className="font-bold text-fuchsia-700 dark:text-fuchsia-300">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold ${getPatternCssClass(specialAlertStyle.pattern)}`}
+                          style={{
+                            backgroundColor: specialAlertStyle.bg,
+                            color: specialAlertStyle.fg,
+                            borderColor: specialAlertStyle.border,
+                          }}
+                        >
+                          <span aria-hidden="true">{specialAlertStyle.symbol}</span>
                           特別警報 {row.specialCount}件
                         </span>
                       ) : row.warningCount > 0 ? (
-                        <span className="font-semibold text-red-700 dark:text-red-300">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold ${getPatternCssClass(warningAlertStyle.pattern)}`}
+                          style={{
+                            backgroundColor: warningAlertStyle.bg,
+                            color: warningAlertStyle.fg,
+                            borderColor: warningAlertStyle.border,
+                          }}
+                        >
+                          <span aria-hidden="true">{warningAlertStyle.symbol}</span>
                           警報 {row.warningCount}件
                         </span>
                       ) : row.advisoryCount > 0 ? (
-                        <span className="text-amber-700 dark:text-amber-300 font-medium">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold ${getPatternCssClass(advisoryAlertStyle.pattern)}`}
+                          style={{
+                            backgroundColor: advisoryAlertStyle.bg,
+                            color: advisoryAlertStyle.fg,
+                            borderColor: advisoryAlertStyle.border,
+                          }}
+                        >
+                          <span aria-hidden="true">{advisoryAlertStyle.symbol}</span>
                           注意報 {row.advisoryCount}件
                         </span>
                       ) : (

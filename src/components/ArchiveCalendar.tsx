@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Disc, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { P2PQuakeRecord } from '../types/quake';
 import {
@@ -9,8 +9,55 @@ import {
   getMonthRangeYmd,
   summarizeMonthQuakes,
 } from '../utils/archiveApi';
+import { parseYmdParts } from '../utils/dateDial';
 import { type AppLanguage, getMessages } from '../utils/i18n';
 import { getScalePresentation, normalizeQuakeRecord } from '../utils/quakeParser';
+import { LiquidGlassDateDial } from './LiquidGlassDateDial';
+
+const ARCHIVE_DIAL_COPY: Record<
+  AppLanguage,
+  {
+    dialTab: string;
+    gridTab: string;
+    confirmDate: string;
+    dayCount: (count: number) => string;
+    noEvents: string;
+    loading: string;
+  }
+> = {
+  ja: {
+    dialTab: 'ダイヤル',
+    gridTab: 'カレンダー',
+    confirmDate: 'この日付を表示',
+    dayCount: (c) => `${c}件`,
+    noEvents: '記録なし',
+    loading: '照会中...',
+  },
+  en: {
+    dialTab: 'Dial',
+    gridTab: 'Calendar',
+    confirmDate: 'View Date',
+    dayCount: (c) => `${c} quakes`,
+    noEvents: 'No events',
+    loading: 'Loading...',
+  },
+  zh: {
+    dialTab: '拨盘',
+    gridTab: '日历',
+    confirmDate: '查看该日期',
+    dayCount: (c) => `${c} 条`,
+    noEvents: '无记录',
+    loading: '查询中...',
+  },
+  ko: {
+    dialTab: '다이얼',
+    gridTab: '달력',
+    confirmDate: '이 날짜 보기',
+    dayCount: (c) => `${c}건`,
+    noEvents: '기록 없음',
+    loading: '조회 중...',
+  },
+};
 
 interface ArchiveCalendarProps {
   lang: AppLanguage;
@@ -34,6 +81,7 @@ export function ArchiveCalendar({
   onClose,
 }: ArchiveCalendarProps) {
   const m = getMessages(lang);
+  const dialCopy = ARCHIVE_DIAL_COPY[lang] ?? ARCHIVE_DIAL_COPY.ja;
   const today = useMemo(() => getJstTodayParts(), []);
   const initialDateParts = useMemo(() => {
     if (selectedDate) {
@@ -43,6 +91,8 @@ export function ArchiveCalendar({
     return { year: today.year, month: today.month };
   }, [selectedDate, today.year, today.month]);
 
+  const [pickerMode, setPickerMode] = useState<'dial' | 'calendar'>('dial');
+  const [dialYmd, setDialYmd] = useState<string>(selectedDate || today.ymd);
   const [viewYear, setViewYear] = useState(initialDateParts.year);
   const [viewMonth, setViewMonth] = useState(initialDateParts.month);
   const [monthSummary, setMonthSummary] = useState<Record<string, DayQuakeSummary>>({});
@@ -130,17 +180,116 @@ export function ArchiveCalendar({
   }, [viewYear, today.year, today.month]);
 
   const handleSelectCell = (ymd: string) => {
+    setDialYmd(ymd);
     onSelectDate(ymd);
     onClose?.();
   };
+
+  const handleDialChange = (nextYmd: string) => {
+    setDialYmd(nextYmd);
+    const parsed = parseYmdParts(nextYmd);
+    if (parsed) {
+      if (parsed.year !== viewYear) setViewYear(parsed.year);
+      if (parsed.month !== viewMonth) setViewMonth(parsed.month);
+    }
+  };
+
+  const dialedSummary = monthSummary[dialYmd];
+  const dialedScaleLabel =
+    dialedSummary && dialedSummary.maxScale > 0
+      ? getScalePresentation(dialedSummary.maxScale, lang).label
+      : null;
 
   return (
     <div
       data-testid="archive-calendar"
       role="region"
       aria-label={m.list.pickDate}
-      className="mt-3 rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-3 shadow-xl"
+      className="mt-3 space-y-2.5"
     >
+      {/* Dial / Calendar Mode Segmented Switcher */}
+      <div
+        role="tablist"
+        aria-label={m.list.pickDate}
+        className="grid grid-cols-2 gap-1 rounded-full border border-[var(--nein-border-subtle)] bg-[var(--nein-sub)] p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pickerMode === 'dial'}
+          data-testid="archive-mode-dial-tab"
+          onClick={() => setPickerMode('dial')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            pickerMode === 'dial'
+              ? 'bg-[var(--nein-accent)] text-[var(--nein-accent-contrast)] shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+          }`}
+        >
+          <Disc className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{dialCopy.dialTab}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pickerMode === 'calendar'}
+          data-testid="archive-mode-calendar-tab"
+          onClick={() => setPickerMode('calendar')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            pickerMode === 'calendar'
+              ? 'bg-[var(--nein-accent)] text-[var(--nein-accent-contrast)] shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+          }`}
+        >
+          <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{dialCopy.gridTab}</span>
+        </button>
+      </div>
+
+      {pickerMode === 'dial' ? (
+        <LiquidGlassDateDial
+          lang={lang}
+          testIdPrefix="archive-date-dial"
+          title={m.list.pickDate}
+          value={dialYmd}
+          minYear={2019}
+          maxYmd={today.ymd}
+          confirmLabel={dialCopy.confirmDate}
+          onChange={handleDialChange}
+          onConfirm={(ymd) => handleSelectCell(ymd)}
+          onClear={
+            selectedDate
+              ? () => {
+                  onExitArchive();
+                  onClose?.();
+                }
+              : undefined
+          }
+          onClose={onClose}
+          statusBadge={
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-200">
+              {loadingMonth ? (
+                <span className="text-slate-500 dark:text-slate-400">{dialCopy.loading}</span>
+              ) : dialedSummary ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${getSeverityDotClass(dialedSummary.maxScale)}`}
+                  />
+                  <span className="font-semibold">{dialCopy.dayCount(dialedSummary.count)}</span>
+                  {dialedScaleLabel && (
+                    <span className="text-[var(--nein-accent-text)] font-bold">
+                      {dialedScaleLabel}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">{dialCopy.noEvents}</span>
+              )}
+            </span>
+          }
+        />
+      ) : (
+        <div className="nein-lg-dial-shell rounded-[20px] p-3">
       {/* Month / Year Navigation */}
       <div className="flex items-center justify-between gap-2">
         <button
@@ -335,6 +484,8 @@ export function ArchiveCalendar({
           )}
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 }
