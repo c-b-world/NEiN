@@ -102,28 +102,59 @@ test('planIntensityMarkerLayout maintains non-overlapping badges while packing d
   assert.equal(densePlan.badges[densePlan.badges.length - 1].point.scale, 70);
 });
 
-test('computeAutoZoomBounds and settings sanitization handle detailed distribution options cleanly', () => {
+test('computeAutoZoomBounds centers near the epicenter, crops unrelated regions, and defaults mapFraming to auto_zoom', () => {
   const okiSample = MAP_VERIFICATION_SAMPLES[1].quake!;
   const pts = extractDetailedObservationPoints(okiSample);
+  const okiEpi = { latitude: 26.35, longitude: 127.95 };
   const zoom = computeAutoZoomBounds(
     pts,
-    { latitude: 26.35, longitude: 127.95 },
+    okiEpi,
     { minX: 160, maxX: 670, minY: 10, maxY: 485 },
   );
-  assert.ok(zoom.maxX - zoom.minX >= 135);
+  assert.ok(zoom.maxX - zoom.minX >= 92);
   assert.ok(zoom.maxY > 520, 'Okinawa auto-zoom should include Nansei/Okinawa coordinates');
+  assert.ok(zoom.minY > 250, 'Okinawa-Kyushu auto-zoom should crop out distant Tohoku / Hokkaido');
+
+  // Verify epicenter sits near the center of the zoomed viewport for a Kanto/mainland quake
+  const mainSample = MAP_VERIFICATION_SAMPLES[0].quake!;
+  const mainPts = extractDetailedObservationPoints(mainSample);
+  const hypo = mainSample.earthquake!.hypocenter!;
+  const mainZoom = computeAutoZoomBounds(
+    mainPts,
+    { latitude: hypo.latitude, longitude: hypo.longitude },
+    { minX: 158, maxX: 662, minY: -4, maxY: 534 },
+    { aspectRatio: 16 / 9 },
+  );
+  const width = mainZoom.maxX - mainZoom.minX;
+  const height = mainZoom.maxY - mainZoom.minY;
+  assert.ok(width > height * 1.3, '16:9 aspect ratio should widen zoom bounds horizontally');
+  assert.ok(mainZoom.maxY < 500, 'Mainland zoom should crop out Okinawa');
+  const epiProj = resolveObservationPointCoords('13', '千代田区大手町')!.coords;
+  const relX = (epiProj[0] - mainZoom.minX) / width;
+  const relY = (epiProj[1] - mainZoom.minY) / height;
+  assert.ok(relX >= 0.25 && relX <= 0.75, `Epicenter X should be centered (got ${relX.toFixed(2)})`);
+  assert.ok(relY >= 0.25 && relY <= 0.75, `Epicenter Y should be centered (got ${relY.toFixed(2)})`);
+
+  // Verify EEW-only mode (empty points, extraCoords + epicenter) zooms tightly rather than nationwide
+  const eewZoom = computeAutoZoomBounds(
+    [],
+    { latitude: 35.65, longitude: 139.75 },
+    { minX: 158, maxX: 662, minY: -4, maxY: 534 },
+    { extraCoords: [[460, 315], [472, 318], [452, 322]] },
+  );
+  assert.ok(eewZoom.maxX - eewZoom.minX < 240, 'EEW-only auto-zoom should focus tightly around target region');
 
   const sanitized = sanitizeMapGeneratorSettings({
     showDetailedIntensity: false,
     intensityDensity: 'ultra',
-    mapFraming: 'auto_zoom',
+    mapFraming: 'nationwide',
   });
   assert.equal(sanitized.showDetailedIntensity, false);
   assert.equal(sanitized.intensityDensity, 'ultra');
-  assert.equal(sanitized.mapFraming, 'auto_zoom');
+  assert.equal(sanitized.mapFraming, 'nationwide');
 
   const defaults = sanitizeMapGeneratorSettings({});
   assert.equal(defaults.showDetailedIntensity, true);
   assert.equal(defaults.intensityDensity, 'dense');
-  assert.equal(defaults.mapFraming, 'nationwide');
+  assert.equal(defaults.mapFraming, 'auto_zoom');
 });

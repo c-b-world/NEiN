@@ -1342,62 +1342,71 @@ export function NeinMapGeneratorView({
                       ))}
                     </div>
                   </div>
-
-                  <div>
-                    <span className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                      {lang === 'en'
-                        ? 'Map Framing'
-                        : lang === 'zh'
-                        ? '地图显示范围'
-                        : lang === 'ko'
-                        ? '지도 표시 범위'
-                        : '地図の表示範囲'}
-                    </span>
-                    <div className="mt-1.5 grid grid-cols-2 gap-1">
-                      {(
-                        [
-                          {
-                            id: 'nationwide' as MapFramingMode,
-                            label:
-                              lang === 'en'
-                                ? 'Nationwide'
-                                : lang === 'zh'
-                                ? '日本全域'
-                                : lang === 'ko'
-                                ? '일본 전역'
-                                : '全国全体',
-                          },
-                          {
-                            id: 'auto_zoom' as MapFramingMode,
-                            label:
-                              lang === 'en'
-                                ? 'Auto Zoom'
-                                : lang === 'zh'
-                                ? '震度域缩放'
-                                : lang === 'ko'
-                                ? '진도역 줌'
-                                : '震度域ズーム',
-                          },
-                        ]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`mapgen-framing-${opt.id}`}
-                          onClick={() => patchSettings({ mapFraming: opt.id })}
-                          className={`rounded-md border px-2 py-1.5 text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                            settings.mapFraming === opt.id
-                              ? 'border-[var(--nein-accent)] bg-[var(--nein-accent-soft)] text-[var(--nein-accent-text)]'
-                              : 'border-[var(--nein-border)] bg-[var(--nein-surface)] text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
               )}
+
+              <div className="mt-3">
+                <span className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  {lang === 'en'
+                    ? 'Map Framing'
+                    : lang === 'zh'
+                    ? '地图显示范围'
+                    : lang === 'ko'
+                    ? '지도 표시 범위'
+                    : '地図の表示範囲'}
+                </span>
+                <div className="mt-1.5 grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      {
+                        id: 'auto_zoom' as MapFramingMode,
+                        label:
+                          lang === 'en'
+                            ? 'Epicenter Zoom'
+                            : lang === 'zh'
+                            ? '震中周边缩放'
+                            : lang === 'ko'
+                            ? '진원 주변 줌'
+                            : '震源周辺ズーム',
+                      },
+                      {
+                        id: 'nationwide' as MapFramingMode,
+                        label:
+                          lang === 'en'
+                            ? 'Nationwide'
+                            : lang === 'zh'
+                            ? '日本全域'
+                            : lang === 'ko'
+                            ? '일본 전역'
+                            : '全国全体',
+                      },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`mapgen-framing-${opt.id}`}
+                      onClick={() => patchSettings({ mapFraming: opt.id })}
+                      className={`rounded-md border px-2 py-1.5 text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                        settings.mapFraming === opt.id
+                          ? 'border-[var(--nein-accent)] bg-[var(--nein-accent-soft)] text-[var(--nein-accent-text)]'
+                          : 'border-[var(--nein-border)] bg-[var(--nein-surface)] text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {lang === 'en'
+                    ? 'Epicenter Zoom centers near the epicenter, crops to the shaken area, and dims unshaken prefectures.'
+                    : lang === 'zh'
+                    ? '震中周边缩放会以震中为中心放大有震度分布的区域，并淡化未摇晃的无关县域。'
+                    : lang === 'ko'
+                    ? '진원 주변 줌은 진원지 중심으로 흔들린 지역만 확대하고 무관한 지역은 흐리게 표시합니다.'
+                    : '震源周辺ズームは震源地を中心寄りに震度分布域を拡大し、揺れていない周辺県を控えめに表示します。'}
+                </p>
+              </div>
             </div>
 
             {/* Display Toggles */}

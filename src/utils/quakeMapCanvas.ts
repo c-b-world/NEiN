@@ -299,6 +299,26 @@ function shouldDrawEewOverlay(prefCode: string, doc: MapRenderDocument): boolean
   );
 }
 
+export function getActivePrefectureCodes(doc: MapRenderDocument): Set<string> {
+  const active = new Set<string>();
+  if (doc.mode === 'eew') {
+    if (!doc.eew.isCancelled) {
+      for (const code of doc.eew.warningPrefCodes) active.add(code);
+    }
+    return active;
+  }
+  for (const code of Object.keys(doc.observed.prefMaxScale)) {
+    active.add(code);
+  }
+  for (const pt of doc.detailedPoints) {
+    if (pt.prefCode) active.add(pt.prefCode);
+  }
+  if (doc.mode === 'combined' && !doc.eew.isCancelled) {
+    for (const code of doc.eew.warningPrefCodes) active.add(code);
+  }
+  return active;
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -415,71 +435,161 @@ function renderMapViewport(
     return created;
   };
 
-  // 1. Fill all 47 prefectures cleanly by real polygon geometry (+ non-color hatching when enabled)
-  for (const pref of geom.prefectures) {
-    const info = getPrefectureFillInfo(pref.id, doc, palette);
-    ctx.beginPath();
-    tracePolygons(ctx, pref.polygons, vt);
-    ctx.fillStyle = info.fill;
-    ctx.fill();
+  const activePrefSet = getActivePrefectureCodes(doc);
+  const muteUnshaken = isZoomed && !isInset && activePrefSet.size > 0;
 
-    if (info.pattern !== 'none') {
-      const pOverlay = getCachedPattern(info.pattern, info.patternInk);
-      if (pOverlay) {
-        ctx.save();
-        ctx.beginPath();
-        tracePolygons(ctx, pref.polygons, vt);
-        ctx.clip();
-        ctx.fillStyle = pOverlay;
-        ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
-        ctx.restore();
-      }
-    }
-
-    // 2. Combined mode: diagonal hatch + bold outline for official EEW warning regions
-    if (shouldDrawEewOverlay(pref.id, doc)) {
-      if (hatchPattern) {
-        ctx.save();
-        ctx.beginPath();
-        tracePolygons(ctx, pref.polygons, vt);
-        ctx.clip();
-        ctx.fillStyle = hatchPattern;
-        ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
-        ctx.restore();
-      }
+  if (muteUnshaken) {
+    // Pass 1: Faint ghost silhouettes for unshaken prefectures so coastlines stay subtly readable
+    // without distracting from the shaken region around the epicenter.
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const pref of geom.prefectures) {
+      if (activePrefSet.has(pref.id)) continue;
       ctx.beginPath();
       tracePolygons(ctx, pref.polygons, vt);
-      ctx.strokeStyle = palette.eewWarningStroke;
-      ctx.lineWidth = Math.max(1.7, (isInset ? 2.0 : 2.6) * unit);
-      ctx.lineJoin = 'round';
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = palette.landUncolored;
+      ctx.fill();
+      ctx.globalAlpha = 0.2;
+      ctx.strokeStyle = palette.coastlineStroke;
+      ctx.lineWidth = Math.max(0.65, 0.8 * unit);
       ctx.stroke();
     }
+    ctx.restore();
+
+    // Pass 2: Full-opacity vivid shaken / EEW-target prefectures ON TOP
+    const activePrefs = geom.prefectures.filter((p) => activePrefSet.has(p.id));
+    for (const pref of activePrefs) {
+      const info = getPrefectureFillInfo(pref.id, doc, palette);
+      ctx.beginPath();
+      tracePolygons(ctx, pref.polygons, vt);
+      ctx.fillStyle = info.fill;
+      ctx.fill();
+
+      if (info.pattern !== 'none') {
+        const pOverlay = getCachedPattern(info.pattern, info.patternInk);
+        if (pOverlay) {
+          ctx.save();
+          ctx.beginPath();
+          tracePolygons(ctx, pref.polygons, vt);
+          ctx.clip();
+          ctx.fillStyle = pOverlay;
+          ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
+          ctx.restore();
+        }
+      }
+
+      if (shouldDrawEewOverlay(pref.id, doc)) {
+        if (hatchPattern) {
+          ctx.save();
+          ctx.beginPath();
+          tracePolygons(ctx, pref.polygons, vt);
+          ctx.clip();
+          ctx.fillStyle = hatchPattern;
+          ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
+          ctx.restore();
+        }
+        ctx.beginPath();
+        tracePolygons(ctx, pref.polygons, vt);
+        ctx.strokeStyle = palette.eewWarningStroke;
+        ctx.lineWidth = Math.max(1.7, 2.6 * unit);
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+    }
+
+    // Crisp coastlines & internal prefecture borders exclusively for shaken / active prefectures
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const pref of activePrefs) {
+      tracePolygons(ctx, pref.polygons, vt);
+    }
+    ctx.strokeStyle = palette.coastlineStroke;
+    ctx.lineWidth = Math.max(1.05, 1.35 * unit);
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (const pref of activePrefs) {
+      tracePolygons(ctx, pref.polygons, vt);
+    }
+    ctx.clip();
+    ctx.beginPath();
+    traceLines(ctx, geom.internalBorderLines, vt);
+    ctx.strokeStyle = palette.prefectureBorder;
+    ctx.lineWidth = Math.max(1.05, 1.35 * unit);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // 1. Standard nationwide fill: all 47 prefectures cleanly by real polygon geometry
+    for (const pref of geom.prefectures) {
+      const info = getPrefectureFillInfo(pref.id, doc, palette);
+      ctx.beginPath();
+      tracePolygons(ctx, pref.polygons, vt);
+      ctx.fillStyle = info.fill;
+      ctx.fill();
+
+      if (info.pattern !== 'none') {
+        const pOverlay = getCachedPattern(info.pattern, info.patternInk);
+        if (pOverlay) {
+          ctx.save();
+          ctx.beginPath();
+          tracePolygons(ctx, pref.polygons, vt);
+          ctx.clip();
+          ctx.fillStyle = pOverlay;
+          ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
+          ctx.restore();
+        }
+      }
+
+      // 2. Combined mode: diagonal hatch + bold outline for official EEW warning regions
+      if (shouldDrawEewOverlay(pref.id, doc)) {
+        if (hatchPattern) {
+          ctx.save();
+          ctx.beginPath();
+          tracePolygons(ctx, pref.polygons, vt);
+          ctx.clip();
+          ctx.fillStyle = hatchPattern;
+          ctx.fillRect(vt.clipX, vt.clipY, vt.clipW, vt.clipH);
+          ctx.restore();
+        }
+        ctx.beginPath();
+        tracePolygons(ctx, pref.polygons, vt);
+        ctx.strokeStyle = palette.eewWarningStroke;
+        ctx.lineWidth = Math.max(1.7, (isInset ? 2.0 : 2.6) * unit);
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+    }
+
+    // 3. Always stroke coastlines and prefecture borders ON TOP so borders never vanish!
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    ctx.beginPath();
+    traceLines(ctx, geom.outerCoastLines, vt);
+    ctx.strokeStyle = palette.coastlineStroke;
+    ctx.lineWidth = Math.max(0.95, (isInset ? 1.05 : 1.25) * unit);
+    ctx.stroke();
+
+    ctx.beginPath();
+    traceLines(ctx, geom.internalBorderLines, vt);
+    ctx.strokeStyle = palette.prefectureBorder;
+    ctx.lineWidth = Math.max(1.0, (isInset ? 1.05 : 1.35) * unit);
+    ctx.stroke();
   }
 
-  // 3. Always stroke coastlines and prefecture borders ON TOP so borders never vanish!
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  ctx.beginPath();
-  traceLines(ctx, geom.outerCoastLines, vt);
-  ctx.strokeStyle = palette.coastlineStroke;
-  ctx.lineWidth = Math.max(0.95, (isInset ? 1.05 : 1.25) * unit);
-  ctx.stroke();
-
-  ctx.beginPath();
-  traceLines(ctx, geom.internalBorderLines, vt);
-  ctx.strokeStyle = palette.prefectureBorder;
-  ctx.lineWidth = Math.max(1.0, (isInset ? 1.05 : 1.35) * unit);
-  ctx.stroke();
-
-  // 4. Optional Prefecture Name Labels
+  // 4. Optional Prefecture Name Labels (in zoomed mode, only label active/shaken prefectures)
   if (settings.showPrefectureNames) {
-    const fontSize = Math.max(8, Math.round((isInset ? 9.5 : 9.2) * unit));
+    const fontSize = Math.max(8, Math.round((isInset ? 9.5 : isZoomed ? 10.5 : 9.2) * unit));
     ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Noto Sans JP", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     for (const meta of PREFECTURE_META) {
+      if (muteUnshaken && !activePrefSet.has(meta.code)) continue;
       const projected = projectLonLatToJpnAtlas(meta.labelLon, meta.labelLat);
       if (!projected || !pointInBounds(projected, vt.sourceBounds)) continue;
       const sx = projected[0] * vt.scale + vt.offsetX;
@@ -669,67 +779,36 @@ function drawMapStageWithInsets(
       ? createDiagonalHatchPattern(ctx, unit, palette.eewHatchColor)
       : null;
 
+  const activePrefCodes = Array.from(getActivePrefectureCodes(doc));
   const useAutoZoom =
     settings.mapFraming === 'auto_zoom' &&
-    (doc.detailedPoints.length > 0 || Boolean(doc.epicenter));
+    (doc.detailedPoints.length > 0 || activePrefCodes.length > 0 || Boolean(doc.epicenter));
 
   if (useAutoZoom) {
-    const zoomBounds = computeAutoZoomBounds(doc.detailedPoints, doc.epicenter, MAIN_MAP_BOUNDS);
-    const zoomVt = createFitTransform(stageX, stageY, stageW, stageH, zoomBounds, 0.03);
+    const extraCoords: Array<[number, number]> = [];
+    const anchorPrefCodes =
+      doc.mode === 'eew'
+        ? doc.eew.isCancelled
+          ? []
+          : doc.eew.warningPrefCodes
+        : doc.detailedPoints.length === 0
+        ? activePrefCodes
+        : doc.mode === 'combined' && !doc.eew.isCancelled
+        ? doc.eew.warningPrefCodes
+        : [];
+    for (const code of anchorPrefCodes) {
+      const meta = PREFECTURE_META.find((m) => m.code === code);
+      if (!meta) continue;
+      const proj = projectLonLatToJpnAtlas(meta.labelLon, meta.labelLat);
+      if (proj) extraCoords.push(proj);
+    }
+
+    const zoomBounds = computeAutoZoomBounds(doc.detailedPoints, doc.epicenter, MAIN_MAP_BOUNDS, {
+      extraCoords,
+      aspectRatio: stageW / Math.max(1, stageH),
+    });
+    const zoomVt = createFitTransform(stageX, stageY, stageW, stageH, zoomBounds, 0.02);
     renderMapViewport(ctx, geom, zoomVt, doc, settings, effLang, unit, hatchPattern, palette, false, true);
-
-    // Overview Mini-Map in top-left corner showing zoomed region box across Japan
-    const ovW = Math.max(110, Math.min(stageW * 0.24, stageH * 0.27));
-    const ovH = ovW * 1.02;
-    const ovX = stageX + 12 * unit;
-    const ovY = stageY + 12 * unit;
-    const ovLabel =
-      effLang === 'en'
-        ? 'Japan Overview'
-        : effLang === 'zh'
-        ? '日本全域位置'
-        : effLang === 'ko'
-        ? '일본 전역 위치'
-        : '全国位置図';
-    drawInsetFrame(ctx, ovX, ovY, ovW, ovH, ovLabel, oceanColor, unit, palette);
-
-    const ovVt = createFitTransform(
-      ovX + 4 * unit,
-      ovY + 20 * unit,
-      ovW - 8 * unit,
-      ovH - 24 * unit,
-      MAIN_MAP_BOUNDS,
-      0.04,
-    );
-    renderMapViewport(
-      ctx,
-      geom,
-      ovVt,
-      doc,
-      { ...settings, showDetailedIntensity: false, showPrefectureNames: false },
-      effLang,
-      unit * 0.65,
-      hatchPattern,
-      palette,
-      true,
-      false,
-    );
-
-    // Highlight zoomed bounding box on overview inset
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(ovVt.clipX, ovVt.clipY, ovVt.clipW, ovVt.clipH);
-    ctx.clip();
-    const rx = zoomBounds.minX * ovVt.scale + ovVt.offsetX;
-    const ry = zoomBounds.minY * ovVt.scale + ovVt.offsetY;
-    const rw = (zoomBounds.maxX - zoomBounds.minX) * ovVt.scale;
-    const rh = (zoomBounds.maxY - zoomBounds.minY) * ovVt.scale;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.fillRect(rx, ry, rw, rh);
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(1.6, 2.2 * unit);
-    ctx.strokeRect(rx, ry, rw, rh);
-    ctx.restore();
     return;
   }
 

@@ -341,36 +341,71 @@ export function planIntensityMarkerLayout(params: {
   return { dots: placedDots, badges: placedBadges };
 }
 
+export interface AutoZoomOptions {
+  /** Extra projected [x, y] focus anchors (e.g. EEW target prefecture centroids) */
+  extraCoords?: Array<[number, number]>;
+  /** Target canvas stage aspect ratio (width / height). Defaults to 1.0. */
+  aspectRatio?: number;
+}
+
 /**
- * Computes a well-framed geographic bounding box focused on observed seismic points & epicenter
- * for the "震度域ズーム (Auto-Zoom)" framing mode.
+ * Computes an epicenter-centered geographic bounding box tightly focused on the
+ * shaken seismic intensity distribution (or EEW warning target area) so unrelated
+ * distant regions are cropped out of the viewport.
  */
 export function computeAutoZoomBounds(
   points: DetailedObservationPoint[],
   epicenter: { latitude: number; longitude: number } | null,
   fallbackBounds: SpatialBounds,
+  options?: AutoZoomOptions,
 ): SpatialBounds {
-  const coords: Array<[number, number]> = points.map((p) => [p.x, p.y]);
-  if (epicenter) {
-    const epiProj = projectLonLatToJpnAtlas(epicenter.longitude, epicenter.latitude);
-    if (epiProj) coords.push(epiProj);
-  }
-  if (coords.length === 0) return fallbackBounds;
+  const epiProj = epicenter
+    ? projectLonLatToJpnAtlas(epicenter.longitude, epicenter.latitude)
+    : null;
+  const extraCoords = options?.extraCoords ?? [];
 
-  // Focus primarily on points >= scale 20 if we have enough, otherwise all points
-  const strongPoints = points.filter((p) => p.scale >= 20);
-  const focusCoords: Array<[number, number]> =
-    strongPoints.length >= 6
-      ? [
-          ...strongPoints.map((p): [number, number] => [p.x, p.y]),
-          ...(epicenter
-            ? (() => {
-                const ep = projectLonLatToJpnAtlas(epicenter.longitude, epicenter.latitude);
-                return ep ? [ep] : [];
-              })()
-            : []),
-        ]
-      : coords;
+  const focusCoords: Array<[number, number]> = [];
+
+  if (points.length > 0) {
+    const strongPoints = points.filter((p) => p.scale >= 20);
+    if (strongPoints.length >= 6) {
+      // Anchor on all scale >= 20 points, plus nearby scale-10 fringe stations while
+      // filtering extreme distant lone scale-10 outliers that would zoom out to all of Japan.
+      const refX = epiProj
+        ? epiProj[0]
+        : strongPoints.reduce((acc, p) => acc + p.x, 0) / strongPoints.length;
+      const refY = epiProj
+        ? epiProj[1]
+        : strongPoints.reduce((acc, p) => acc + p.y, 0) / strongPoints.length;
+      const strongDists = strongPoints
+        .map((p) => Math.hypot(p.x - refX, p.y - refY))
+        .sort((a, b) => a - b);
+      const p85 = strongDists[Math.min(strongDists.length - 1, Math.floor(strongDists.length * 0.85))];
+      const fringeMaxDist = Math.max(75, p85 * 1.55);
+
+      for (const p of strongPoints) {
+        focusCoords.push([p.x, p.y]);
+      }
+      for (const p of points) {
+        if (p.scale < 20 && Math.hypot(p.x - refX, p.y - refY) <= fringeMaxDist) {
+          focusCoords.push([p.x, p.y]);
+        }
+      }
+    } else {
+      for (const p of points) {
+        focusCoords.push([p.x, p.y]);
+      }
+    }
+  }
+
+  for (const pt of extraCoords) {
+    focusCoords.push(pt);
+  }
+  if (epiProj) {
+    focusCoords.push(epiProj);
+  }
+
+  if (focusCoords.length === 0) return fallbackBounds;
 
   let minX = Infinity;
   let minY = Infinity;
@@ -383,17 +418,41 @@ export function computeAutoZoomBounds(
     if (y > maxY) maxY = y;
   }
 
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  // Minimum span of 135 jpn-atlas units so localized quakes still display recognizable prefecture shapes & coastlines
-  const spanX = Math.max(135, (maxX - minX) * 1.38);
-  const spanY = Math.max(135, (maxY - minY) * 1.38);
-  const maxSpan = Math.min(620, Math.max(spanX, spanY));
+  const boxCx = (minX + maxX) / 2;
+  const boxCy = (minY + maxY) / 2;
+
+  // Bias viewport center strongly toward the epicenter ("震源地を中心寄りにして")
+  // while guaranteeing every focused shaken point & the epicenter stay inside the frame.
+  let cx = boxCx;
+  let cy = boxCy;
+  let halfX = ((maxX - minX) / 2) * 1.2;
+  let halfY = ((maxY - minY) / 2) * 1.2;
+
+  if (epiProj) {
+    cx = epiProj[0] * 0.62 + boxCx * 0.38;
+    cy = epiProj[1] * 0.62 + boxCy * 0.38;
+    halfX = Math.max(cx - minX, maxX - cx) * 1.18;
+    halfY = Math.max(cy - minY, maxY - cy) * 1.18;
+  }
+
+  // Tight minimum span (~92 jpn-atlas units) so localized quakes zoom close to the shaken region,
+  // capped well below nationwide span so unrelated distant regions remain cropped out.
+  const MIN_HALF = 46;
+  const MAX_HALF = 225;
+  halfX = Math.min(MAX_HALF, Math.max(MIN_HALF, halfX));
+  halfY = Math.min(MAX_HALF, Math.max(MIN_HALF, halfY));
+
+  const aspect = Math.max(0.5, Math.min(2.2, options?.aspectRatio ?? 1.0));
+  if (halfX / halfY < aspect) {
+    halfX = Math.min(MAX_HALF * Math.max(1, aspect * 0.85), halfY * aspect);
+  } else if (halfX / halfY > aspect) {
+    halfY = Math.min(MAX_HALF / Math.min(1, aspect), halfX / aspect);
+  }
 
   return {
-    minX: cx - maxSpan / 2,
-    maxX: cx + maxSpan / 2,
-    minY: cy - maxSpan / 2,
-    maxY: cy + maxSpan / 2,
+    minX: cx - halfX,
+    maxX: cx + halfX,
+    minY: cy - halfY,
+    maxY: cy + halfY,
   };
 }

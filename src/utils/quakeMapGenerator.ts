@@ -161,7 +161,7 @@ export const DEFAULT_MAP_GENERATOR_SETTINGS: MapGeneratorSettings = {
   autoGenerateEnabled: true,
   showDetailedIntensity: true,
   intensityDensity: 'dense',
-  mapFraming: 'nationwide',
+  mapFraming: 'auto_zoom',
 };
 
 function clampInt(value: number, min: number, max: number, fallback: number): number {
@@ -229,9 +229,11 @@ export function sanitizeMapGeneratorSettings(
       raw.intensityDensity === 'ultra'
         ? raw.intensityDensity
         : 'dense',
-    mapFraming: raw.mapFraming === 'auto_zoom' ? 'auto_zoom' : 'nationwide',
+    mapFraming: raw.mapFraming === 'nationwide' ? 'nationwide' : 'auto_zoom',
   };
 }
+
+const MAP_FRAMING_MIGRATION_KEY = 'nein_map_framing_epicenter_v2';
 
 export function loadMapGeneratorSettings(): MapGeneratorSettings {
   if (typeof window === 'undefined' || !window.localStorage) {
@@ -240,7 +242,17 @@ export function loadMapGeneratorSettings(): MapGeneratorSettings {
   try {
     const raw = window.localStorage.getItem(MAP_GENERATOR_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_MAP_GENERATOR_SETTINGS };
-    return sanitizeMapGeneratorSettings(JSON.parse(raw) as Partial<MapGeneratorSettings>);
+    const parsed = sanitizeMapGeneratorSettings(JSON.parse(raw) as Partial<MapGeneratorSettings>);
+    // One-time seamless upgrade for existing users so auto-generated maps adopt the new epicenter-focused zoom
+    if (window.localStorage.getItem(MAP_FRAMING_MIGRATION_KEY) !== '1') {
+      window.localStorage.setItem(MAP_FRAMING_MIGRATION_KEY, '1');
+      if (parsed.mapFraming === 'nationwide') {
+        const upgraded: MapGeneratorSettings = { ...parsed, mapFraming: 'auto_zoom' };
+        window.localStorage.setItem(MAP_GENERATOR_SETTINGS_KEY, JSON.stringify(upgraded));
+        return upgraded;
+      }
+    }
+    return parsed;
   } catch {
     return { ...DEFAULT_MAP_GENERATOR_SETTINGS };
   }
@@ -876,7 +888,7 @@ export function computeAutoGenFingerprint(
   const base = getMapTriggerRevisionKey(record);
   const effLang = resolveEffectiveImageLanguage(settings, lang);
   const { width, height } = resolveOutputDimensions(settings);
-  return `${base}|${mode}|${width}x${height}|${settings.layoutMode}|${settings.backgroundColor}|${effLang}`;
+  return `${base}|${mode}|${width}x${height}|${settings.layoutMode}|${settings.mapFraming}|${settings.backgroundColor}|${effLang}`;
 }
 
 export interface MapImageCopyBundle {
