@@ -18,6 +18,7 @@ import {
   Monitor,
   Mountain,
   Radar,
+  Radio,
   Ruler,
   Server,
   Settings,
@@ -44,6 +45,7 @@ export type AppViewMode =
   | 'environment'
   | 'map'
   | 'map_generator'
+  | 'wave_simulator'
   | 'life_calc'
   | 'life_timer'
   | 'life_convert'
@@ -106,6 +108,17 @@ export const NAV_GROUPS: NavGroupDef[] = [
           en: 'Map Generator & Settings',
           zh: '震度地图生成与设置',
           ko: '진도 지도 생성·설정',
+        },
+      },
+      {
+        view: 'wave_simulator',
+        testId: 'quake-submenu-wave-simulator',
+        icon: Radio,
+        labels: {
+          ja: 'P波・S波 到達予測',
+          en: 'P/S Wave Simulator',
+          zh: 'P波・S波 到达预测',
+          ko: 'P파・S파 도달 예측',
         },
       },
     ],

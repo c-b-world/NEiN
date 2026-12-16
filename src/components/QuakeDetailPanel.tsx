@@ -1,4 +1,4 @@
-import { Backpack, BookOpen, Check, Copy, FileDown, Loader2, ShieldAlert, Volume2 } from 'lucide-react';
+import { Backpack, BookOpen, Check, Copy, FileDown, Loader2, Radio, ShieldAlert, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatP2PAreaLabel } from '../data/p2pAreaCodes';
 import type { EEW556, JMAQuake551, P2PQuakeRecord } from '../types/quake';
@@ -35,6 +35,7 @@ import {
   translateTsunamiShort,
 } from '../utils/quakeParser';
 import type { ColorThemeId, ThemeMode } from '../utils/themeSettings';
+import { buildWaveEventFromRecord } from '../utils/seismicWavePhysics';
 import { EpicenterD3Map } from './EpicenterD3Map';
 import { ScaleDistributionChart } from './ScaleDistributionChart';
 import { AssistText } from './assist/AssistText';
@@ -50,6 +51,7 @@ interface QuakeDetailPanelProps {
   colorVisionMode?: ColorVisionMode;
   mapGenSettings?: MapGeneratorSettings;
   onOpenMapGenerator?: (record: JMAQuake551 | EEW556, mode: MapGenerationMode) => void;
+  onOpenWaveSimulator?: (record: JMAQuake551 | EEW556) => void;
   a11ySettings?: AccessibilityAssistSettings;
   onOpenGlossaryTerm?: (termId: string) => void;
   onSpeakText?: (text: string) => void;
@@ -65,6 +67,7 @@ export function QuakeDetailPanel({
   colorVisionMode = 'standard',
   mapGenSettings = DEFAULT_MAP_GENERATOR_SETTINGS,
   onOpenMapGenerator,
+  onOpenWaveSimulator,
   a11ySettings,
   onOpenGlossaryTerm,
   onSpeakText,
@@ -326,6 +329,27 @@ export function QuakeDetailPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onOpenWaveSimulator &&
+              (selectedRecord.code === 551 || selectedRecord.code === 556) &&
+              Boolean(buildWaveEventFromRecord(selectedRecord)) && (
+                <button
+                  type="button"
+                  data-testid="open-wave-simulator-from-detail-btn"
+                  onClick={() => onOpenWaveSimulator(selectedRecord)}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-[var(--nein-accent-border)] bg-[var(--nein-accent-soft)] px-3.5 py-2.5 text-sm font-semibold text-[var(--nein-accent-text)] hover:border-[var(--nein-accent)] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Radio className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {lang === 'en'
+                      ? 'P/S Wave Arrival'
+                      : lang === 'zh'
+                      ? 'P/S波 到达预测'
+                      : lang === 'ko'
+                      ? 'P/S파 도달 예측'
+                      : 'P/S波 到達予測'}
+                  </span>
+                </button>
+              )}
             {onSpeakText && (
               <button
                 type="button"

@@ -417,6 +417,14 @@ export function projectLonLatToJpnAtlas(lon: number, lat: number): [number, numb
   return pt ? [pt[0], pt[1]] : null;
 }
 
+export function unprojectJpnAtlasToLonLat(x: number, y: number): [number, number] | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (typeof JPN_ATLAS_PROJECTION.invert !== 'function') return null;
+  const pt = JPN_ATLAS_PROJECTION.invert([x, y]);
+  if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
+  return [pt[0], pt[1]];
+}
+
 export interface ObservedPrefectureMapData {
   /** Map from 2-digit JIS pref code ("01".."47") to max observed JMA scale (10..70). Unobserved prefs omitted. */
   prefMaxScale: Record<string, ValidIntensityScale>;
