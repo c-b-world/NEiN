@@ -12,6 +12,7 @@ import type { P2PQuakeRecord } from '../../types/quake';
 import type { PrefectureOverviewRow } from '../../types/weather';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
+import { selectActiveTsunamiBulletins } from '../../utils/jmaFeedsParser';
 import { getRecordTitle, getScalePresentation } from '../../utils/quakeParser';
 import { formatJstTimestamp } from '../../utils/weatherParser';
 
@@ -102,7 +103,7 @@ export function RealtimeMonitorView({
   const activeEew = p2pRecords.find(
     (r) => (r.code === 556 || r.code === 554) && !(r.code === 556 && r.cancelled),
   );
-  const activeTsunami = jmaTsunamis.find(
+  const activeTsunami = selectActiveTsunamiBulletins(jmaTsunamis).find(
     (t) =>
       t.highestSeverity === 'major_warning' ||
       t.highestSeverity === 'warning' ||
@@ -160,7 +161,7 @@ export function RealtimeMonitorView({
           <div className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-3">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">{ext.quakeExt.tsunamiTitle}</div>
             <div className="mt-1 font-mono text-xl font-bold text-slate-900 dark:text-slate-100">
-              {jmaTsunamis.length}
+              {selectActiveTsunamiBulletins(jmaTsunamis).length}
             </div>
           </div>
           <div className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] p-3">
