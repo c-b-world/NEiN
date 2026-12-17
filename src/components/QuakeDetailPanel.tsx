@@ -14,7 +14,6 @@ import {
 import { buildEarthquakePreparednessAdvice } from '../utils/earthquakeAdvice';
 import { buildEasyJapaneseForEEW, buildEasyJapaneseForQuake } from '../utils/easyJapanese';
 import { type AppLanguage, getMessages } from '../utils/i18n';
-import { exportQuakePdfReport } from '../utils/pdfReport';
 import {
   DEFAULT_MAP_GENERATOR_SETTINGS,
   type MapGenerationMode,
@@ -112,6 +111,8 @@ export function QuakeDetailPanel({
     if (!selectedRecord || pdfStatus === 'exporting') return;
     setPdfStatus('exporting');
     try {
+      // jsPDF is heavy; load it only when a report is actually exported.
+      const { exportQuakePdfReport } = await import('../utils/pdfReport');
       await exportQuakePdfReport(selectedRecord);
       setPdfStatus('done');
       window.setTimeout(() => {
