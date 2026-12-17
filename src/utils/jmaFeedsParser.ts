@@ -278,6 +278,75 @@ export function mergeTsunamiDetail(
   };
 }
 
+export type TsunamiBulletinState = 'active' | 'expired' | 'lifted' | 'cancelled';
+
+/**
+ * JMA's tsunami list.json is a bulletin history, not a list of currently
+ * active bulletins: a forecast stays in the list long after its
+ * ValidDateTime has passed, and no separate "lifted" bulletin is issued
+ * for it. Treating list[0] as "currently in effect" therefore shows stale
+ * forecasts as live alerts. These helpers decide liveness explicitly.
+ *
+ * Rules, in order:
+ * - 取消 (cancelled) / 解除 (lifted) bulletins and lifted severity are not active.
+ * - A bulletin whose ValidDateTime has passed is expired.
+ * - Without a ValidDateTime (detail not hydrated), a plain forecast older
+ *   than 72h is treated as expired; warnings/watches stay active because
+ *   hiding a live warning is worse than showing a stale one, and JMA lifts
+ *   those with an explicit bulletin.
+ */
+const TSUNAMI_FORECAST_FALLBACK_TTL_MS = 72 * 60 * 60 * 1000;
+
+export function getTsunamiBulletinState(
+  item: Pick<JmaTsunamiSummaryItem, 'issueType' | 'highestSeverity' | 'validDatetime' | 'reportDatetime'>,
+  nowMs: number = Date.now(),
+): TsunamiBulletinState {
+  if (item.issueType.includes('取消')) return 'cancelled';
+  if (item.issueType.includes('解除') || item.highestSeverity === 'lifted') return 'lifted';
+
+  const validMs = item.validDatetime ? Date.parse(item.validDatetime) : NaN;
+  if (Number.isFinite(validMs)) {
+    return validMs > nowMs ? 'active' : 'expired';
+  }
+
+  if (item.highestSeverity === 'forecast') {
+    const reportMs = Date.parse(item.reportDatetime);
+    if (Number.isFinite(reportMs) && nowMs - reportMs > TSUNAMI_FORECAST_FALLBACK_TTL_MS) {
+      return 'expired';
+    }
+  }
+  return 'active';
+}
+
+export function isTsunamiBulletinActive(
+  item: Pick<JmaTsunamiSummaryItem, 'issueType' | 'highestSeverity' | 'validDatetime' | 'reportDatetime'>,
+  nowMs: number = Date.now(),
+): boolean {
+  return getTsunamiBulletinState(item, nowMs) === 'active';
+}
+
+/**
+ * Currently-active bulletins from a history list. Multiple bulletins can
+ * exist for one event (issue → update → lift); only the newest bulletin
+ * per event decides whether that event is still in effect.
+ */
+export function selectActiveTsunamiBulletins(
+  items: JmaTsunamiSummaryItem[],
+  nowMs: number = Date.now(),
+): JmaTsunamiSummaryItem[] {
+  const latestByEvent = new Map<string, JmaTsunamiSummaryItem>();
+  for (const item of items) {
+    const key = item.eventId || item.id;
+    const prev = latestByEvent.get(key);
+    if (!prev || Date.parse(item.reportDatetime) > Date.parse(prev.reportDatetime)) {
+      latestByEvent.set(key, item);
+    }
+  }
+  return [...latestByEvent.values()]
+    .filter((item) => isTsunamiBulletinActive(item, nowMs))
+    .sort((a, b) => Date.parse(b.reportDatetime) - Date.parse(a.reportDatetime));
+}
+
 function stripXmlTags(input: string): string {
   return input
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
