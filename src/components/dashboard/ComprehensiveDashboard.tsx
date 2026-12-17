@@ -42,6 +42,7 @@ import {
 } from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
+import { selectActiveTsunamiBulletins } from '../../utils/jmaFeedsParser';
 import { getRecordTitle, getScalePresentation } from '../../utils/quakeParser';
 import { formatJstTimestamp } from '../../utils/weatherParser';
 
@@ -153,9 +154,24 @@ export function ComprehensiveDashboard({
 
   const latestP2PQuake = p2pRecords.find((r) => r.code === 551) ?? p2pRecords[0] ?? null;
   const activeEew = p2pRecords.find((r) => (r.code === 556 || r.code === 554) && !(r.code === 556 && r.cancelled));
-  const activeTsunami = jmaTsunamis.find(
+  // jmaTsunamis is a bulletin history: expired/lifted bulletins must not
+  // be presented as currently in effect.
+  const activeTsunamis = selectActiveTsunamiBulletins(jmaTsunamis);
+  const activeTsunami = activeTsunamis.find(
     (t) => t.highestSeverity === 'major_warning' || t.highestSeverity === 'warning' || t.highestSeverity === 'watch',
   );
+  const tsunamiNoneLabel = {
+    ja: '現在、発表中の津波警報・注意報・予報はありません。',
+    en: 'No tsunami warning, watch, or forecast is currently in effect.',
+    zh: '目前没有正在发布的海啸警报、注意报或预报。',
+    ko: '현재 발효 중인 지진해일 경보·주의보·예보는 없습니다.',
+  }[lang];
+  const tsunamiLatestLabel = {
+    ja: '直近の発表',
+    en: 'Most recent bulletin',
+    zh: '最近一次发布',
+    ko: '최근 발표',
+  }[lang];
   const specialWarningsTotal = regionSnapshots.reduce((sum, r) => sum + r.specialCount, 0);
   const warningsTotal = regionSnapshots.reduce((sum, r) => sum + r.warningCount, 0);
   const hazardBulletins = xmlBulletins.filter(
@@ -281,13 +297,23 @@ export function ComprehensiveDashboard({
       case 'tsunami_status':
         return (
           <div className="space-y-2.5 text-sm">
-            {jmaTsunamis[0] ? (
+            {activeTsunamis[0] ? (
               <div>
                 <div className="font-bold leading-snug text-slate-900 dark:text-slate-100">
-                  {jmaTsunamis[0].title}
+                  {activeTsunamis[0].title}
                 </div>
                 <div className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  {jmaTsunamis[0].epicenter} · {formatJstTimestamp(jmaTsunamis[0].reportDatetime)}
+                  {activeTsunamis[0].epicenter} · {formatJstTimestamp(activeTsunamis[0].reportDatetime)}
+                </div>
+              </div>
+            ) : jmaTsunamis[0] ? (
+              <div>
+                <div className="font-bold leading-snug text-slate-900 dark:text-slate-100">
+                  {tsunamiNoneLabel}
+                </div>
+                <div className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  {tsunamiLatestLabel}: {jmaTsunamis[0].title} · {jmaTsunamis[0].epicenter} ·{' '}
+                  {formatJstTimestamp(jmaTsunamis[0].reportDatetime)}
                 </div>
               </div>
             ) : (
