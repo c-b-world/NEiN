@@ -40,3 +40,23 @@ bun run build   # 本番ビルド
   画面上の警告バナーで最新でない可能性を明示します。
 - 津波情報は気象庁の有効期限（ValidDateTime）・解除・取消を判定し、期限切れの
   予報を「発表中」として表示しません。
+
+## Androidアプリ（Capacitor）
+
+同じReactビルドをCapacitorで包んだAndroidアプリが `android/` にあります。
+アプリIDは `jp.idio.nein`、表示名は「NEiN防災」です。
+
+```bash
+bun install
+bun run build:android   # Webビルド（base=./）+ アイコン等の生成 + cap sync
+bun run android:open    # Android Studioで開く
+```
+
+- アイコン・スプラッシュ・Gradle wrapperなどのバイナリは、リポジトリを
+  テキストのみで更新できるようbase64で保持し、`scripts/generate-icons.mjs`
+  がビルド時に展開します（生成物はgitignore対象）。Android Studioで開く前に
+  必ず一度 `bun run build:android` を実行してください。
+- リリースビルドはAndroid Studioの「Generate Signed App Bundle」から。
+  署名鍵（keystore）は絶対にコミットしないでください（gitignore済み）。
+- 緊急地震速報のバックグラウンド通知（FCMプッシュ）は未実装です。
+  アプリ起動中はWeb版と同じWebSocket受信で動作します。

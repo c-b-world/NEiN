@@ -9,6 +9,7 @@ import {
 import { applyColorVisionToDocument, loadColorVisionMode } from './utils/colorVision';
 import { applyLanguageToDocument, loadLanguage } from './utils/i18n';
 import { recordClientError } from './utils/systemDiagnostics';
+import { initNativeApp, isNativeApp } from './utils/nativeApp';
 import { applyThemeToDocument, loadThemeSettings } from './utils/themeSettings';
 
 applyThemeToDocument(loadThemeSettings());
@@ -28,7 +29,10 @@ if (typeof window !== 'undefined') {
 // Offline app shell (PWA): register only in production builds so dev/HMR
 // and the desktop shell are unaffected. Live disaster data is never cached
 // by the worker; see public/sw.js.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// Inside the Android app the assets are bundled locally, so the PWA
+// service worker is unnecessary (and would serve a stale shell after an
+// app update). Only register it for the web build.
+if (import.meta.env.PROD && !isNativeApp() && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`)
@@ -37,6 +41,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       });
   });
 }
+
+void initNativeApp();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
