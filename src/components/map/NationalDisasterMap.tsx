@@ -43,6 +43,7 @@ import {
   latToWorldY,
   lonToWorldX,
 } from '../../utils/jmaTilesApi';
+import { selectActiveTsunamiBulletins } from '../../utils/jmaFeedsParser';
 import { setSourceStatus } from '../../utils/sourceHealthTracker';
 
 interface NationalDisasterMapProps {
@@ -326,7 +327,7 @@ export function NationalDisasterMap({
 
     // 3. Tsunami Coastal Areas Overlay (non-color shapes + letter tags + accessible palette)
     if (config.enabledLayers.tsunami_areas) {
-      for (const ts of jmaTsunamis.slice(0, 2)) {
+      for (const ts of selectActiveTsunamiBulletins(jmaTsunamis).slice(0, 2)) {
         for (const area of ts.areas) {
           if (area.lat === null || area.lon === null) continue;
           const pt = project(area.lat, area.lon);
