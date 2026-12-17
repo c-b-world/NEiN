@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import appleTouchIcon from './icon-data/apple-touch-icon.mjs';
+import favicon from './icon-data/favicon.mjs';
 import favicon32 from './icon-data/favicon-32.mjs';
 import favicon48 from './icon-data/favicon-48.mjs';
 import icon192 from './icon-data/icon-192.mjs';
@@ -14,6 +15,7 @@ import iconMaskable512 from './icon-data/icon-maskable-512.mjs';
 import ogImage from './icon-data/og-image.mjs';
 
 const ICON_DATA = {
+  'favicon.ico': favicon,
   'icons/favicon-32.png': favicon32,
   'icons/favicon-48.png': favicon48,
   'icons/apple-touch-icon.png': appleTouchIcon,
