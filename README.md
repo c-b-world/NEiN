@@ -20,3 +20,23 @@ NEiN防災は、地震・津波を基本とする自然災害に関する情報�
 *NEiN — Beyond the Limits of Disaster Intelligence.*
 
 -----
+
+---
+
+## 開発
+
+```bash
+bun install --frozen-lockfile
+bun run dev     # 開発サーバー
+bun run lint    # 型チェック (tsc --noEmit)
+bun run test    # ユニットテスト (bun test src/utils)
+bun run build   # 本番ビルド
+```
+
+- 公開サイト: https://c-b-world.github.io/NEiN/
+- 画面はハッシュで共有できます（例: `#/tsunami`, `#/weather`, `#/quake`）。
+- PWA対応: ホーム画面に追加でき、オフラインでもアプリシェルと防災ガイドを開けます。
+  ただしライブの災害情報（気象庁・P2P地震情報など）はキャッシュせず、オフライン時は
+  画面上の警告バナーで最新でない可能性を明示します。
+- 津波情報は気象庁の有効期限（ValidDateTime）・解除・取消を判定し、期限切れの
+  予報を「発表中」として表示しません。
