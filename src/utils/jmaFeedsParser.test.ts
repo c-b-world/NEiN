@@ -4,6 +4,8 @@ import {
   classifyJmaQuakeKind,
   classifyTsunamiKindCode,
   classifyXmlBulletinCategory,
+  getTsunamiBulletinState,
+  isTsunamiBulletinActive,
   mergeTsunamiDetail,
   parseJmaAtomFeed,
   parseJmaIso6709,
@@ -11,6 +13,7 @@ import {
   parseJmaTsunamiList,
   parseTyphoonListJson,
   parseVolcanoListJson,
+  selectActiveTsunamiBulletins,
 } from './jmaFeedsParser';
 
 test('parseJmaIso6709 parses coordinates and depth properly', () => {
@@ -167,4 +170,110 @@ test('parseTyphoonListJson marks stale/archived >24h entries as isExpired withou
   assert.equal(list.length, 1);
   assert.equal(list[0].isExpired, true);
   assert.equal(list[0].typhoonNumber, '12');
+});
+
+test('tsunami bulletin liveness honours ValidDateTime expiry (stale forecast regression)', () => {
+  // Real-world shape: forecast issued 2026-11-30, valid until 2026-12-01
+  // 15:00 JST, still present in list.json weeks later with no lift bulletin.
+  const stale = {
+    issueType: '発表',
+    highestSeverity: 'forecast' as const,
+    reportDatetime: '2026-11-30T13:00:00+09:00',
+    validDatetime: '2026-12-01T15:00:00+09:00',
+  };
+  const duringValidity = Date.parse('2026-12-01T00:00:00+09:00');
+  const weeksLater = Date.parse('2026-12-17T17:00:00+09:00');
+  assert.equal(getTsunamiBulletinState(stale, duringValidity), 'active');
+  assert.equal(getTsunamiBulletinState(stale, weeksLater), 'expired');
+  assert.equal(isTsunamiBulletinActive(stale, weeksLater), false);
+});
+
+test('tsunami bulletin liveness handles lift/cancel and missing ValidDateTime', () => {
+  const now = Date.parse('2026-12-17T17:00:00+09:00');
+  const base = {
+    reportDatetime: '2026-12-17T16:00:00+09:00',
+    validDatetime: null,
+  };
+  assert.equal(
+    getTsunamiBulletinState({ ...base, issueType: '解除', highestSeverity: 'warning' }, now),
+    'lifted',
+  );
+  assert.equal(
+    getTsunamiBulletinState({ ...base, issueType: '取消', highestSeverity: 'warning' }, now),
+    'cancelled',
+  );
+  assert.equal(
+    getTsunamiBulletinState({ ...base, issueType: '発表', highestSeverity: 'lifted' }, now),
+    'lifted',
+  );
+  // Warning without ValidDateTime stays active (never hide a possible live warning).
+  assert.equal(
+    getTsunamiBulletinState({ ...base, issueType: '発表', highestSeverity: 'warning' }, now),
+    'active',
+  );
+  // Forecast without ValidDateTime expires after the 72h fallback window.
+  assert.equal(
+    getTsunamiBulletinState(
+      {
+        issueType: '発表',
+        highestSeverity: 'forecast',
+        reportDatetime: '2026-12-10T13:00:00+09:00',
+        validDatetime: null,
+      },
+      now,
+    ),
+    'expired',
+  );
+});
+
+test('selectActiveTsunamiBulletins keeps only the newest bulletin per event', () => {
+  const now = Date.parse('2026-12-17T17:00:00+09:00');
+  const mk = (over: Record<string, unknown>) =>
+    ({
+      id: 'x',
+      eventId: 'ev1',
+      title: '津波警報',
+      enTitle: '',
+      issueType: '発表',
+      reportDatetime: '2026-12-17T15:00:00+09:00',
+      validDatetime: null,
+      originDatetime: null,
+      epicenter: '',
+      enEpicenter: '',
+      magnitude: null,
+      jsonFile: '',
+      headlineText: '',
+      highestSeverity: 'warning',
+      areas: [],
+      observations: [],
+      ...over,
+    }) as Parameters<typeof selectActiveTsunamiBulletins>[0][number];
+
+  // Warning superseded by a later lift bulletin for the same event.
+  assert.equal(
+    selectActiveTsunamiBulletins(
+      [
+        mk({ id: 'a' }),
+        mk({ id: 'b', issueType: '解除', reportDatetime: '2026-12-17T16:30:00+09:00' }),
+      ],
+      now,
+    ).length,
+    0,
+  );
+  // Independent active event survives alongside an expired forecast.
+  const active = selectActiveTsunamiBulletins(
+    [
+      mk({ id: 'a' }),
+      mk({
+        id: 'c',
+        eventId: 'ev2',
+        highestSeverity: 'forecast',
+        reportDatetime: '2026-11-30T13:00:00+09:00',
+        validDatetime: '2026-12-01T15:00:00+09:00',
+      }),
+    ],
+    now,
+  );
+  assert.equal(active.length, 1);
+  assert.equal(active[0].id, 'a');
 });

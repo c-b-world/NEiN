@@ -15,6 +15,10 @@ import {
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
 import { fetchJmaQuakeDetailRaw } from '../../utils/jmaFeedsApi';
+import {
+  getTsunamiBulletinState,
+  selectActiveTsunamiBulletins,
+} from '../../utils/jmaFeedsParser';
 import { formatJstTimestamp } from '../../utils/weatherParser';
 import { RawTextDrawer } from '../RawTextDrawer';
 
@@ -73,7 +77,44 @@ export function QuakeExtendedPanel({
   };
 
   if (mode === 'tsunami') {
-    const activeEvent = jmaTsunamis[0] ?? null;
+    const activeTsunamis = selectActiveTsunamiBulletins(jmaTsunamis);
+    const activeEvent = activeTsunamis[0] ?? null;
+    const stateLabels = {
+      ja: {
+        noneActive: '現在、発表中の津波警報・注意報・予報はありません。以下は直近の発表履歴です。',
+        active: '発表中',
+        expired: '有効期限切れ',
+        lifted: '解除済み',
+        cancelled: '取消済み',
+        validUntil: '有効期限',
+      },
+      en: {
+        noneActive:
+          'No tsunami warning, watch, or forecast is currently in effect. Recent bulletins are shown below.',
+        active: 'In effect',
+        expired: 'Expired',
+        lifted: 'Lifted',
+        cancelled: 'Cancelled',
+        validUntil: 'Valid until',
+      },
+      zh: {
+        noneActive: '目前没有正在发布的海啸警报、注意报或预报。以下为最近的发布记录。',
+        active: '发布中',
+        expired: '已过期',
+        lifted: '已解除',
+        cancelled: '已取消',
+        validUntil: '有效期至',
+      },
+      ko: {
+        noneActive:
+          '현재 발효 중인 지진해일 경보·주의보·예보는 없습니다. 아래는 최근 발표 이력입니다.',
+        active: '발효 중',
+        expired: '유효기간 만료',
+        lifted: '해제됨',
+        cancelled: '취소됨',
+        validUntil: '유효기간',
+      },
+    }[lang];
     return (
       <div className="flex flex-col gap-5">
         <section
@@ -106,6 +147,14 @@ export function QuakeExtendedPanel({
             <p className="mt-4 text-xs text-slate-600 dark:text-slate-400">{ext.common.noData}</p>
           ) : (
             <div className="mt-4 space-y-4">
+              {activeTsunamis.length === 0 && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-[var(--nein-border)] bg-[var(--nein-sub)] px-3 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100"
+                >
+                  {stateLabels.noneActive}
+                </p>
+              )}
               {jmaTsunamis.slice(0, 5).map((ts) => {
                 const tier =
                   ts.highestSeverity === 'major_warning'
@@ -116,10 +165,13 @@ export function QuakeExtendedPanel({
                     ? 'advisory'
                     : 'info';
                 const aStyle = getAccessibleAlertStyle(tier, colorVisionMode);
+                const bulletinState = getTsunamiBulletinState(ts);
+                const isActiveBulletin = bulletinState === 'active';
                 const isHighSeverity =
-                  ts.highestSeverity === 'major_warning' ||
-                  ts.highestSeverity === 'warning' ||
-                  ts.highestSeverity === 'watch';
+                  isActiveBulletin &&
+                  (ts.highestSeverity === 'major_warning' ||
+                    ts.highestSeverity === 'warning' ||
+                    ts.highestSeverity === 'watch');
                 const badgePatCls = cvPalette.useIntensityPatterns
                   ? getPatternCssClass(aStyle.pattern)
                   : '';
@@ -138,7 +190,7 @@ export function QuakeExtendedPanel({
                 return (
                   <div
                     key={ts.id}
-                    className="rounded-lg border-2 p-4 bg-[var(--nein-sub)] text-slate-900 dark:text-slate-100"
+                    className={`rounded-lg border-2 p-4 bg-[var(--nein-sub)] text-slate-900 dark:text-slate-100 ${isActiveBulletin ? '' : 'opacity-70'}`}
                     style={
                       isHighSeverity
                         ? { borderColor: aStyle.bg }
@@ -157,6 +209,12 @@ export function QuakeExtendedPanel({
                         >
                           <span aria-hidden="true">{aStyle.symbol}</span>
                           <span>{sevLabel}</span>
+                        </span>
+                        <span className="inline-flex items-center rounded border border-[var(--nein-border)] px-2 py-0.5 text-xs font-semibold">
+                          {stateLabels[bulletinState]}
+                          {ts.validDatetime
+                            ? ` · ${stateLabels.validUntil} ${formatJstTimestamp(ts.validDatetime)}`
+                            : ''}
                         </span>
                         <span className="text-sm font-bold">
                           {lang === 'en' && ts.enTitle ? ts.enTitle : ts.title} —{' '}
@@ -199,6 +257,7 @@ export function QuakeExtendedPanel({
                                 {a.maxHeight && (
                                   <span>
                                     {ext.quakeExt.expectedHeight}: {a.maxHeight}
+                                    {/^[<≤]?\s*[\d.]+$/.test(a.maxHeight.trim()) ? ' m' : ''}
                                   </span>
                                 )}
                                 {a.arrivalTime && (

@@ -2,6 +2,7 @@ import type { JmaTsunamiSummaryItem, RegisteredRegion } from '../types/disaster'
 import type { EEW556, EEWArea, EEWDetection554 } from '../types/quake';
 import type { PrefectureOverviewRow } from '../types/weather';
 import { getEarthquakeSeverityTier } from './earthquakeAdvice';
+import { selectActiveTsunamiBulletins } from './jmaFeedsParser';
 import {
   formatSpokenIntensity,
   formatSpokenIntensityRange,
@@ -228,7 +229,7 @@ export function analyzeLocalEewImpact(
   const activeLocalWarnings = snapshot?.warningCount ?? 0;
 
   const hasActiveJmaTsunami = Boolean(
-    options.jmaTsunamis?.some(
+    selectActiveTsunamiBulletins(options.jmaTsunamis ?? []).some(
       (item) =>
         item.highestSeverity === 'major_warning' ||
         item.highestSeverity === 'warning' ||

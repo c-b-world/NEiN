@@ -4,10 +4,7 @@
  */
 
 import { AlertCircle, ChevronDown, LayoutDashboard, Settings, ShieldAlert } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityOnboardingModal } from './components/AccessibilityOnboardingModal';
-import { BackgroundMotionLayer } from './components/BackgroundMotionLayer';
-import { BgmPlayerEngine } from './components/BgmPlayerEngine';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { EEWWarningModal } from './components/EEWWarningModal';
 import {
   Header,
@@ -17,13 +14,9 @@ import {
   isGroupActive,
 } from './components/Header';
 import { InAppToastContainer } from './components/InAppToastContainer';
-import { QuakeDetailPanel } from './components/QuakeDetailPanel';
-import { QuakeList } from './components/QuakeList';
 import { StartupSplashScreen } from './components/StartupSplashScreen';
-import { SystemSettingsPanel } from './components/SystemSettingsPanel';
-import { TestDispatchModal, type VerificationTestId } from './components/TestDispatchModal';
+import type { VerificationTestId } from './components/TestDispatchModal';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
-import { DisasterGlossaryDrawer } from './components/assist/DisasterGlossaryDrawer';
 import {
   type ActiveEmergencyItem,
   EmergencyFocusOverlay,
@@ -31,20 +24,6 @@ import {
 import { LiveSubtitleBar } from './components/assist/LiveSubtitleBar';
 import { OfflineWarningBanner } from './components/assist/OfflineWarningBanner';
 import { ComprehensiveDashboard } from './components/dashboard/ComprehensiveDashboard';
-import { NationalDisasterMap } from './components/map/NationalDisasterMap';
-import { NeinMapGeneratorView } from './components/map/NeinMapGeneratorView';
-import { SeismicWaveSimulatorView } from './components/map/SeismicWaveSimulatorView';
-import { QuakeExtendedPanel } from './components/quake/QuakeExtendedPanel';
-import { RealtimeMonitorView } from './components/system/RealtimeMonitorView';
-import { ReplayArchiveView } from './components/system/ReplayArchiveView';
-import { SystemStatusPanel } from './components/system/SystemStatusPanel';
-import { LifeToolsWorkspace } from './components/tools/LifeToolsWorkspace';
-import { DisasterHazardsView } from './components/weather/DisasterHazardsView';
-import { EnvironmentView } from './components/weather/EnvironmentView';
-import { RadarSatelliteView } from './components/weather/RadarSatelliteView';
-import { TyphoonMarineView } from './components/weather/TyphoonMarineView';
-import { VolcanoView } from './components/weather/VolcanoView';
-import { WeatherDashboard } from './components/weather/WeatherDashboard';
 import { useAutoMapGenerator } from './hooks/useAutoMapGenerator';
 import { useDisasterHub } from './hooks/useDisasterHub';
 import { useQuakeFeed } from './hooks/useQuakeFeed';
@@ -118,6 +97,8 @@ import {
   saveAccessibilitySettings,
 } from './utils/accessibilitySettings';
 import { playEEWAlertChime } from './utils/alertSound';
+import { selectActiveTsunamiBulletins } from './utils/jmaFeedsParser';
+import { parseViewFromHash, viewToHash } from './utils/viewRouting';
 import { buildEasyJapaneseForEEW, buildEasyJapaneseForTsunami } from './utils/easyJapanese';
 import { recordAndDispatchNotification } from './utils/notificationCenter';
 import {
@@ -126,6 +107,127 @@ import {
   type SubtitleState,
   disasterSpeechQueue,
 } from './utils/speechQueue';
+
+
+/**
+ * Secondary screens and heavy panels are code-split: the dashboard, quake
+ * list/detail, and EEW modal stay in the initial bundle so the first paint
+ * (and an emergency alert) never waits on weather/map/settings code.
+ * Chunks are cached by the service worker after first use, so offline
+ * revisits still work.
+ */
+const QuakeList = lazy(() =>
+  import('./components/QuakeList').then((m) => ({ default: m.QuakeList })),
+);
+const QuakeDetailPanel = lazy(() =>
+  import('./components/QuakeDetailPanel').then((m) => ({ default: m.QuakeDetailPanel })),
+);
+const BackgroundMotionLayer = lazy(() =>
+  import('./components/BackgroundMotionLayer').then((m) => ({
+    default: m.BackgroundMotionLayer,
+  })),
+);
+const WeatherDashboard = lazy(() =>
+  import('./components/weather/WeatherDashboard').then((m) => ({ default: m.WeatherDashboard })),
+);
+const RadarSatelliteView = lazy(() =>
+  import('./components/weather/RadarSatelliteView').then((m) => ({
+    default: m.RadarSatelliteView,
+  })),
+);
+const TyphoonMarineView = lazy(() =>
+  import('./components/weather/TyphoonMarineView').then((m) => ({
+    default: m.TyphoonMarineView,
+  })),
+);
+const DisasterHazardsView = lazy(() =>
+  import('./components/weather/DisasterHazardsView').then((m) => ({
+    default: m.DisasterHazardsView,
+  })),
+);
+const VolcanoView = lazy(() =>
+  import('./components/weather/VolcanoView').then((m) => ({ default: m.VolcanoView })),
+);
+const EnvironmentView = lazy(() =>
+  import('./components/weather/EnvironmentView').then((m) => ({ default: m.EnvironmentView })),
+);
+const NationalDisasterMap = lazy(() =>
+  import('./components/map/NationalDisasterMap').then((m) => ({
+    default: m.NationalDisasterMap,
+  })),
+);
+const QuakeExtendedPanel = lazy(() =>
+  import('./components/quake/QuakeExtendedPanel').then((m) => ({
+    default: m.QuakeExtendedPanel,
+  })),
+);
+const NeinMapGeneratorView = lazy(() =>
+  import('./components/map/NeinMapGeneratorView').then((m) => ({
+    default: m.NeinMapGeneratorView,
+  })),
+);
+const SeismicWaveSimulatorView = lazy(() =>
+  import('./components/map/SeismicWaveSimulatorView').then((m) => ({
+    default: m.SeismicWaveSimulatorView,
+  })),
+);
+const LifeToolsWorkspace = lazy(() =>
+  import('./components/tools/LifeToolsWorkspace').then((m) => ({
+    default: m.LifeToolsWorkspace,
+  })),
+);
+const RealtimeMonitorView = lazy(() =>
+  import('./components/system/RealtimeMonitorView').then((m) => ({
+    default: m.RealtimeMonitorView,
+  })),
+);
+const ReplayArchiveView = lazy(() =>
+  import('./components/system/ReplayArchiveView').then((m) => ({
+    default: m.ReplayArchiveView,
+  })),
+);
+const SystemStatusPanel = lazy(() =>
+  import('./components/system/SystemStatusPanel').then((m) => ({
+    default: m.SystemStatusPanel,
+  })),
+);
+const SystemSettingsPanel = lazy(() =>
+  import('./components/SystemSettingsPanel').then((m) => ({ default: m.SystemSettingsPanel })),
+);
+const TestDispatchModal = lazy(() =>
+  import('./components/TestDispatchModal').then((m) => ({ default: m.TestDispatchModal })),
+);
+const AccessibilityOnboardingModal = lazy(() =>
+  import('./components/AccessibilityOnboardingModal').then((m) => ({
+    default: m.AccessibilityOnboardingModal,
+  })),
+);
+const DisasterGlossaryDrawer = lazy(() =>
+  import('./components/assist/DisasterGlossaryDrawer').then((m) => ({
+    default: m.DisasterGlossaryDrawer,
+  })),
+);
+const BgmPlayerEngine = lazy(() =>
+  import('./components/BgmPlayerEngine').then((m) => ({ default: m.BgmPlayerEngine })),
+);
+
+function ViewLoadingFallback({ lang }: { lang: AppLanguage }) {
+  const label = {
+    ja: '画面を読み込んでいます…',
+    en: 'Loading view…',
+    zh: '正在加载页面…',
+    ko: '화면을 불러오는 중…',
+  }[lang];
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-48 items-center justify-center rounded-xl border border-[var(--nein-border)] bg-[var(--nein-surface)] px-4 py-10 text-sm font-semibold text-slate-700 dark:text-slate-200"
+    >
+      {label}
+    </div>
+  );
+}
 
 export default function App() {
   const {
@@ -180,7 +282,27 @@ export default function App() {
     latestUserquake,
   } = useQuakeFeed();
 
-  const [activeView, setActiveView] = useState<AppViewMode>('dashboard');
+  const [activeView, setActiveView] = useState<AppViewMode>(() =>
+    typeof window !== 'undefined'
+      ? (parseViewFromHash(window.location.hash) ?? 'dashboard')
+      : 'dashboard',
+  );
+
+  // Hash routing: reflect the current screen in the URL so it can be
+  // bookmarked/shared, and let back/forward move between screens.
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveView(parseViewFromHash(window.location.hash) ?? 'dashboard');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (parseViewFromHash(window.location.hash) !== activeView) {
+      window.history.pushState(null, '', viewToHash(activeView));
+    }
+  }, [activeView]);
   const [mobileOpenGroup, setMobileOpenGroup] = useState<NavGroupId | null>(null);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [showStartupSplash, setShowStartupSplash] = useState(true);
@@ -328,7 +450,7 @@ export default function App() {
         isCancelled,
       });
     }
-    for (const ts of hub.jmaTsunamis) {
+    for (const ts of selectActiveTsunamiBulletins(hub.jmaTsunamis)) {
       if (ts.highestSeverity === 'major_warning' || ts.highestSeverity === 'warning') {
         const easyTs = buildEasyJapaneseForTsunami(ts);
         items.push({
@@ -1025,7 +1147,8 @@ export default function App() {
       </div>
 
       {!effectiveSafeMode && (
-        <BackgroundMotionLayer
+        <Suspense fallback={null}>
+          <BackgroundMotionLayer
           motion={themeSettings.backgroundMotion}
           themeMode={themeSettings.mode}
           motionMode={
@@ -1034,8 +1157,9 @@ export default function App() {
               : autoLightweightLevel === 1 && a11ySettings.motionMode === 'standard'
               ? 'reduced'
               : a11ySettings.motionMode
-          }
-        />
+            }
+          />
+        </Suspense>
       )}
 
       {/* Safe Mode Top Banner (Section 21) */}
@@ -1402,6 +1526,7 @@ export default function App() {
           bgmSettings.enabled || a11ySettings.subtitleEnabled ? 'pb-28' : ''
         }`}
       >
+        <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
         {activeView === 'dashboard' ? (
           <ComprehensiveDashboard
             lang={lang}
@@ -1715,6 +1840,7 @@ export default function App() {
             </div>
           </>
         )}
+        </Suspense>
       </main>
 
       <footer className="relative z-10 border-t border-[var(--nein-border)] bg-[var(--nein-header)] py-4 text-xs text-slate-600 transition-colors dark:text-slate-500">
@@ -1749,13 +1875,17 @@ export default function App() {
         onSwitchSpeechLang={handleSwitchActiveSpeechLang}
       />
 
-      <TestDispatchModal
-        lang={lang}
-        isOpen={isTestModalOpen}
+      {isTestModalOpen && (
+        <Suspense fallback={null}>
+          <TestDispatchModal
+            lang={lang}
+            isOpen={isTestModalOpen}
         onClose={() => setIsTestModalOpen(false)}
-        onDispatch={triggerTestEEW}
-        onRunVerificationTest={handleRunVerificationTest}
-      />
+            onDispatch={triggerTestEEW}
+            onRunVerificationTest={handleRunVerificationTest}
+          />
+        </Suspense>
+      )}
 
       <LiveSubtitleBar
         subtitle={subtitleState}
@@ -1766,17 +1896,22 @@ export default function App() {
         onDismiss={() => disasterSpeechQueue.dismissSubtitle()}
       />
 
-      <DisasterGlossaryDrawer
-        open={glossaryOpen}
+      {glossaryOpen && (
+        <Suspense fallback={null}>
+          <DisasterGlossaryDrawer
+            open={glossaryOpen}
         initialTermId={selectedGlossaryTermId}
         lang={lang}
         hasActiveEmergency={Boolean(activeEEW) || emergencyFocusActive}
-        onClose={() => setGlossaryOpen(false)}
-        onSpeakText={(txt) => enqueueAssistSpeech(txt, 'manual', false)}
-      />
+            onClose={() => setGlossaryOpen(false)}
+            onSpeakText={(txt) => enqueueAssistSpeech(txt, 'manual', false)}
+          />
+        </Suspense>
+      )}
 
-      <BgmPlayerEngine
-        lang={lang}
+      <Suspense fallback={null}>
+        <BgmPlayerEngine
+          lang={lang}
         settings={effectiveSafeMode ? { ...bgmSettings, enabled: false } : bgmSettings}
         isEmergencyDucking={Boolean(activeEEW) || emergencyFocusActive || effectiveSafeMode}
         isSpeechReading={(isEewSpeaking || isQueueSpeaking) && eewSpeechSettings.duckBgmDuringSpeech}
@@ -1810,8 +1945,9 @@ export default function App() {
               muted: clamped === 0,
             };
           })
-        }
-      />
+          }
+        />
+      </Suspense>
 
       {showStartupSplash && !activeEEW && (
         <StartupSplashScreen
@@ -1820,8 +1956,10 @@ export default function App() {
         />
       )}
 
-      <AccessibilityOnboardingModal
-        isOpen={showA11yOnboarding && !showStartupSplash && !activeEEW}
+      {showA11yOnboarding && !showStartupSplash && !activeEEW && (
+        <Suspense fallback={null}>
+          <AccessibilityOnboardingModal
+            isOpen={showA11yOnboarding && !showStartupSplash && !activeEEW}
         lang={lang}
         colorVisionMode={colorVisionMode}
         onSelectMode={setColorVisionMode}
@@ -1840,11 +1978,13 @@ export default function App() {
         }
         activePreset={a11ySettings.activePreset}
         onQuickApplyPreset={handleQuickApplyPreset}
-        onComplete={() => {
-          markA11yOnboardingCompleted();
-          setShowA11yOnboarding(false);
-        }}
-      />
+            onComplete={() => {
+              markA11yOnboardingCompleted();
+              setShowA11yOnboarding(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
