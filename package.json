@@ -6,8 +6,8 @@
   "author": "IDIO",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
+    "dev": "bun scripts/generate-icons.mjs && vite --port=3000 --host=0.0.0.0",
+    "build": "bun scripts/generate-icons.mjs && vite build",
     "preview": "vite preview",
     "test": "bun test src/utils",
     "lint": "tsc --noEmit",
