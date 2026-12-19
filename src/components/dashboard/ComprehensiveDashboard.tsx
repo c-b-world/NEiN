@@ -42,7 +42,10 @@ import {
 } from '../../utils/colorVision';
 import type { AppLanguage } from '../../utils/i18n';
 import { getExtendedMessages } from '../../utils/i18nExtended';
-import { selectActiveTsunamiBulletins } from '../../utils/jmaFeedsParser';
+import {
+  selectActiveSpecialQuakeAdvisories,
+  selectActiveTsunamiBulletins,
+} from '../../utils/jmaFeedsParser';
 import { getRecordTitle, getScalePresentation } from '../../utils/quakeParser';
 import { formatJstTimestamp } from '../../utils/weatherParser';
 
@@ -183,7 +186,15 @@ export function ComprehensiveDashboard({
     (s) => s.status === 'fetch_failed' || s.status === 'disconnected',
   ).length;
 
-  const urgentExists = Boolean(activeEew || activeTsunami || specialWarningsTotal > 0);
+  // 南海トラフ臨時情報・後発地震注意情報 stay in effect for about a week;
+  // surface them here so they are not buried under newer small quakes.
+  const activeSpecialAdvisories = selectActiveSpecialQuakeAdvisories(jmaQuakes);
+  const urgentExists = Boolean(
+    activeEew ||
+      activeTsunami ||
+      specialWarningsTotal > 0 ||
+      activeSpecialAdvisories.length > 0,
+  );
 
   const renderCardBody = (id: DashboardCardId) => {
     switch (id) {
@@ -229,6 +240,22 @@ export function ComprehensiveDashboard({
                 {badgeText.specialActive(specialWarningsTotal)}
               </div>
             )}
+            {activeSpecialAdvisories.map((advisory) => (
+              <div
+                key={advisory.id}
+                className={`rounded border-2 p-2.5 font-bold ${getPatternCssClass(warningAlertStyle.pattern)}`}
+                style={{
+                  backgroundColor: warningAlertStyle.bg,
+                  color: warningAlertStyle.fg,
+                  borderColor: warningAlertStyle.border,
+                }}
+              >
+                <span aria-hidden="true" className="mr-1">{warningAlertStyle.symbol}</span>
+                {lang === 'en' && advisory.enTitle ? advisory.enTitle : advisory.title}
+                {' — '}
+                {formatJstTimestamp(advisory.reportDatetime)}
+              </div>
+            ))}
           </div>
         ) : (
           <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
