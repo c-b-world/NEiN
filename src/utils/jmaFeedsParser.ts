@@ -347,6 +347,41 @@ export function selectActiveTsunamiBulletins(
     .sort((a, b) => Date.parse(b.reportDatetime) - Date.parse(a.reportDatetime));
 }
 
+/**
+ * Special earthquake advisories that stay in effect for about a week after
+ * issuance: 南海トラフ地震臨時情報 and 北海道・三陸沖後発地震注意情報.
+ * The JMA quake list carries them as ordinary entries, so without this
+ * selection they sink below newer small quakes and never reach the
+ * dashboard's urgent-alert summary. Returns the newest non-cancelled
+ * advisory per kind issued within the last 7 days.
+ */
+export const SPECIAL_QUAKE_ADVISORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function selectActiveSpecialQuakeAdvisories(
+  items: JmaQuakeSummaryItem[],
+  nowMs: number = Date.now(),
+): JmaQuakeSummaryItem[] {
+  const latestByKind = new Map<string, JmaQuakeSummaryItem>();
+  for (const item of items) {
+    if (item.subKind !== 'nankai_trough' && item.subKind !== 'hokkaido_sanriku') {
+      continue;
+    }
+    const prev = latestByKind.get(item.subKind);
+    if (!prev || Date.parse(item.reportDatetime) > Date.parse(prev.reportDatetime)) {
+      latestByKind.set(item.subKind, item);
+    }
+  }
+  return [...latestByKind.values()]
+    .filter((item) => {
+      if (item.isCancelled) return false;
+      const reportedMs = Date.parse(item.reportDatetime);
+      if (!Number.isFinite(reportedMs)) return false;
+      const ageMs = nowMs - reportedMs;
+      return ageMs >= -60 * 60 * 1000 && ageMs <= SPECIAL_QUAKE_ADVISORY_WINDOW_MS;
+    })
+    .sort((a, b) => Date.parse(b.reportDatetime) - Date.parse(a.reportDatetime));
+}
+
 function stripXmlTags(input: string): string {
   return input
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')

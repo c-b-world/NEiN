@@ -13,6 +13,7 @@ import {
   parseJmaTsunamiList,
   parseTyphoonListJson,
   parseVolcanoListJson,
+  selectActiveSpecialQuakeAdvisories,
   selectActiveTsunamiBulletins,
 } from './jmaFeedsParser';
 
@@ -276,4 +277,76 @@ test('selectActiveTsunamiBulletins keeps only the newest bulletin per event', ()
   );
   assert.equal(active.length, 1);
   assert.equal(active[0].id, 'a');
+});
+
+test('selectActiveSpecialQuakeAdvisories surfaces a fresh 後発地震注意情報 buried under newer quakes', () => {
+  const now = Date.parse('2026-12-19T09:00:00+09:00');
+  const mk = (over: Record<string, unknown>) =>
+    ({
+      id: 'x',
+      eventId: 'ev',
+      title: '震源・震度情報',
+      enTitle: '',
+      issueType: '発表',
+      serial: '1',
+      reportDatetime: '2026-12-19T08:30:00+09:00',
+      originDatetime: '2026-12-19T08:27:00+09:00',
+      epicenter: '福井県嶺北',
+      enEpicenter: '',
+      coordinatesRaw: '',
+      latitude: null,
+      longitude: null,
+      depthKm: null,
+      magnitude: 2.4,
+      maxIntensity: '1',
+      subKind: 'domestic',
+      isCorrected: false,
+      isCancelled: false,
+      jsonFile: '',
+      ...over,
+    }) as Parameters<typeof selectActiveSpecialQuakeAdvisories>[0][number];
+
+  const advisory = mk({
+    id: 'adv',
+    title: '北海道・三陸沖後発地震注意情報',
+    reportDatetime: '2026-12-19T00:15:00+09:00',
+    originDatetime: '2026-12-19T00:15:00+09:00',
+    epicenter: '',
+    magnitude: null,
+    maxIntensity: '',
+    subKind: 'hokkaido_sanriku',
+  });
+
+  // Fresh advisory is selected even though newer domestic quakes exist.
+  const active = selectActiveSpecialQuakeAdvisories([mk({}), advisory], now);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].id, 'adv');
+
+  // Older than the 7-day advisory window: no longer shown as active.
+  assert.equal(
+    selectActiveSpecialQuakeAdvisories(
+      [advisory],
+      Date.parse('2026-12-27T00:16:00+09:00'),
+    ).length,
+    0,
+  );
+
+  // A later cancellation for the same kind supersedes the issuance.
+  assert.equal(
+    selectActiveSpecialQuakeAdvisories(
+      [
+        advisory,
+        mk({
+          id: 'cancel',
+          title: '北海道・三陸沖後発地震注意情報',
+          issueType: '取消',
+          reportDatetime: '2026-12-19T06:00:00+09:00',
+          subKind: 'hokkaido_sanriku',
+          isCancelled: true,
+        }),
+      ],
+      now,
+    ).length,
+    0,
+  );
 });
