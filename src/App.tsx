@@ -148,6 +148,11 @@ const DisasterHazardsView = lazy(() =>
 const VolcanoView = lazy(() =>
   import('./components/weather/VolcanoView').then((m) => ({ default: m.VolcanoView })),
 );
+const DisasterTemplateView = lazy(() =>
+  import('./components/weather/DisasterTemplateView').then((m) => ({
+    default: m.DisasterTemplateView,
+  })),
+);
 const EnvironmentView = lazy(() =>
   import('./components/weather/EnvironmentView').then((m) => ({ default: m.EnvironmentView })),
 );
@@ -1584,6 +1589,16 @@ export default function App() {
             xmlBulletins={hub.xmlBulletins}
             timelines={hub.radarTimelines}
             onRefresh={() => void hub.refreshCoreFeeds(true)}
+          />
+        ) : activeView === 'templates' ? (
+          <DisasterTemplateView
+            lang={lang}
+            xmlBulletins={hub.xmlBulletins}
+            typhoons={hub.typhoons}
+            volcanoes={hub.volcanoes}
+            activeOfficeCode={hub.activeRegionOfficeCode}
+            onSelectOfficeCode={hub.setActiveRegionOfficeCode}
+            onRefresh={() => void hub.refreshEverything()}
           />
         ) : activeView === 'volcano' ? (
           <VolcanoView
