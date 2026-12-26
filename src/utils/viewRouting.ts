@@ -18,6 +18,7 @@ export const APP_VIEW_MODES: readonly AppViewMode[] = [
   'radar',
   'typhoon',
   'hazards',
+  'templates',
   'volcano',
   'marine',
   'environment',

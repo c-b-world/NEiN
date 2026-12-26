@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CloudRain,
   CloudSun,
+  FileText,
   Cpu,
   History,
   Image as ImageIcon,
@@ -40,6 +41,7 @@ export type AppViewMode =
   | 'radar'
   | 'typhoon'
   | 'hazards'
+  | 'templates'
   | 'volcano'
   | 'marine'
   | 'environment'
@@ -187,6 +189,17 @@ export const NAV_GROUPS: NavGroupDef[] = [
         testId: 'disaster-submenu-volcano',
         icon: Mountain,
         labels: { ja: '火山', en: 'Volcano', zh: '火山', ko: '화산' },
+      },
+      {
+        view: 'templates',
+        testId: 'disaster-submenu-templates',
+        icon: FileText,
+        labels: {
+          ja: '共有テンプレ',
+          en: 'Share Templates',
+          zh: '共享模板',
+          ko: '공유 템플릿',
+        },
       },
       {
         view: 'map',
